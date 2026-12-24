@@ -1,3 +1,13 @@
 plugins { id 'com.android.application' }
-android { namespace 'kr.nls.parking'; compileSdk 35; defaultConfig { applicationId 'kr.nls.parking'; minSdk 26; targetSdk 34; versionCode 5; versionName '1.4' }; compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 } }
-dependencies { implementation 'androidx.webkit:webkit:1.12.1'; implementation platform('com.google.firebase:firebase-bom:33.7.0'); implementation 'com.google.firebase:firebase-auth'; implementation 'com.google.firebase:firebase-database' }
+android { namespace 'kr.nls.parking'; compileSdk 35; defaultConfig { applicationId 'kr.nls.parking'; minSdk 26; targetSdk 34; versionCode 6; versionName '1.5' }; compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 } }
+dependencies { implementation 'androidx.core:core:1.13.1'; implementation 'androidx.webkit:webkit:1.12.1'; implementation platform('com.google.firebase:firebase-bom:33.7.0'); implementation 'com.google.firebase:firebase-auth'; implementation 'com.google.firebase:firebase-database' }
+
+if (System.getenv('NLS_KEYSTORE')) {
+ android.signingConfigs.create('nlsRelease') {
+  storeFile file(System.getenv('NLS_KEYSTORE'))
+  storePassword System.getenv('NLS_STORE_PASSWORD')
+  keyAlias 'nls'
+  keyPassword System.getenv('NLS_KEY_PASSWORD')
+ }
+ android.buildTypes.release.signingConfig android.signingConfigs.nlsRelease
+}
