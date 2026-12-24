@@ -1,0 +1,50 @@
+name: Signed NLS release
+on:
+  push:
+    branches: [main]
+    paths: ["app/**", ".github/workflows/release.yml"]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Prepare SDK
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          SDKMANAGER=$(find "$SDK_ROOT/cmdline-tools" -type f -name sdkmanager | sort -V | tail -n 1)
+          test -n "$SDKMANAGER"
+          "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platforms;android-35" "build-tools;35.0.0"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Build signed APK
+        env:
+          KEY_B64: ${{ secrets.NLS_KEYSTORE_B64 }}
+          NLS_STORE_PASSWORD: ${{ secrets.NLS_STORE_PASSWORD }}
+          NLS_KEY_PASSWORD: ${{ secrets.NLS_KEY_PASSWORD }}
+        run: |
+          test -n "$KEY_B64" && test -n "$NLS_STORE_PASSWORD" && test -n "$NLS_KEY_PASSWORD"
+          export NLS_KEYSTORE="$RUNNER_TEMP/nls.jks"
+          printf '%s' "$KEY_B64" | base64 -d > "$NLS_KEYSTORE"
+          gradle assembleRelease --stacktrace
+          rm -f "$NLS_KEYSTORE"
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION=$(sed -n "s/.*versionName '\([^']*\)'.*/\1/p" app/build.gradle | head -1)
+          test -n "$VERSION"
+          CODE=$(sed -n 's/.*versionCode \([0-9]*\).*/\1/p' app/build.gradle | head -1)
+          test -n "$CODE"
+          if gh release view "v$VERSION" >/dev/null 2>&1; then
+            echo "Version already published; increment versionName and versionCode."; exit 1
+          fi
+          cp app/build/outputs/apk/release/app-release.apk "NLS-Android-$CODE.apk"
+          gh release create "v$VERSION" "NLS-Android-$CODE.apk" --title "NLS Android v$VERSION" --generate-notes --latest
