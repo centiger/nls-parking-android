@@ -1,0 +1,157 @@
+package kr.nls.parking;
+
+import android.media.*;
+import android.os.*;
+import android.speech.*;
+import android.content.Intent;
+import java.io.*;
+import java.nio.ByteBuffer;
+import java.util.*;
+import java.util.concurrent.ArrayBlockingQueue;
+
+/** A single microphone captures PCM both for the transmitted clip and optional
+ * speech recognition. Recognition never owns a second microphone intentionally. */
+final class VoiceCapture {
+    static final int RATE=16000, FRAME=640; // 20ms mono PCM16
+    final MainActivity a;
+    final Handler h;
+    volatile boolean running=true, send=true;
+    volatile boolean pipeActive=false;
+    final ArrayBlockingQueue<byte[]> frames=new ArrayBlockingQueue<>(32);
+    SpeechRecognizer recognizer;
+    ParcelFileDescriptor readPipe;
+    volatile ParcelFileDescriptor writePipe;
+    Runnable terminal;
+    volatile boolean recognizedSpeech;
+    VoiceCapture(MainActivity a){this.a=a;h=a.handler;}
+
+    void start(){
+        new Thread(this::capture,"nls-voice-capture").start();
+    }
+    void finish(boolean send){
+        if(!send)this.send=false;
+        running=false;
+    }
+    void closeRecognition(){
+        if(terminal!=null){h.removeCallbacks(terminal);terminal=null;}
+        pipeActive=false;
+        frames.clear();
+        if(recognizer!=null){try{recognizer.cancel();recognizer.destroy();}catch(Exception ignored){}recognizer=null;}
+        if(readPipe!=null){try{readPipe.close();}catch(Exception ignored){}readPipe=null;}
+        ParcelFileDescriptor p=writePipe;writePipe=null;if(p!=null){try{p.close();}catch(Exception ignored){}}
+    }
+    // Only a trailing, distinct expression is treated as end-of-transmission.
+    static boolean endWord(String s){
+        if(s==null)return false;
+        if(s.trim().matches("(?s).*(?:[0-9]+|몇|한|두|세|네|다섯|여섯|일곱|여덟|아홉|열)\\s*(?:대|개|칸|면|명)?\\s+이상[\\s,.!?·]*"))return false;
+        return s.trim().matches("(?s).*(?:^|[\\s,.!?·])(?:이상(?:입니다)?|완료|끝|롸저|롸져|라저|로저|라져|로져|[Rr][Oo][Gg][Ee][Rr]|오버|송신\\s*완료|송출\\s*완료|무전\\s*종료)[\\s,.!?·]*");
+    }
+    void result(Bundle b,boolean stable){
+        if(!running||b==null)return;
+        ArrayList<String> r=b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
+        String best=r==null||r.isEmpty()?"":r.get(0);
+        if(!best.trim().isEmpty())recognizedSpeech=true;
+        if(terminal!=null){h.removeCallbacks(terminal);terminal=null;}
+        if(endWord(best)){
+            if(stable){a.finishVoice(this,true);}
+            else{terminal=()->{if(running)a.finishVoice(this,true);};h.postDelayed(terminal,550);}
+        }
+    }
+    void startKeywordRecognizer(){
+        try{
+            if(!SpeechRecognizer.isRecognitionAvailable(a)&&!SpeechRecognizer.isOnDeviceRecognitionAvailable(a))return;
+            ParcelFileDescriptor[] p=ParcelFileDescriptor.createPipe();readPipe=p[0];writePipe=p[1];
+            recognizer=SpeechRecognizer.isOnDeviceRecognitionAvailable(a)?SpeechRecognizer.createOnDeviceSpeechRecognizer(a):SpeechRecognizer.createSpeechRecognizer(a);
+            recognizer.setRecognitionListener(new RecognitionListener(){
+                public void onReadyForSpeech(Bundle b){} public void onBeginningOfSpeech(){} public void onRmsChanged(float f){} public void onBufferReceived(byte[] b){} public void onEndOfSpeech(){}
+                public void onError(int e){closeRecognition();}
+                public void onResults(Bundle b){result(b,true);closeRecognition();}
+                public void onPartialResults(Bundle b){result(b,false);}
+                public void onEvent(int t,Bundle b){}
+                public void onSegmentResults(Bundle b){result(b,true);}
+                public void onEndOfSegmentedSession(){closeRecognition();}
+            });
+            Intent i=new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                .putExtra(RecognizerIntent.EXTRA_LANGUAGE,"ko-KR")
+                .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS,true)
+                .putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE,true)
+                .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE,readPipe)
+                .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_CHANNEL_COUNT,1)
+                .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_ENCODING,AudioFormat.ENCODING_PCM_16BIT)
+                .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_SAMPLING_RATE,RATE)
+                .putExtra(RecognizerIntent.EXTRA_SEGMENTED_SESSION,RecognizerIntent.EXTRA_AUDIO_SOURCE);
+            pipeActive=true;recognizer.startListening(i);
+            final ParcelFileDescriptor out=writePipe;
+            new Thread(()->{try(OutputStream stream=new ParcelFileDescriptor.AutoCloseOutputStream(out)){
+                while(pipeActive||!frames.isEmpty()){byte[] f=frames.poll(100,java.util.concurrent.TimeUnit.MILLISECONDS);if(f!=null)stream.write(f);}
+            }catch(Exception ignored){}},"nls-recognition-pipe").start();
+        }catch(Exception e){closeRecognition();}
+    }
+    void capture(){
+        File result=null;String error=null;AudioRecord mic=null;
+        ByteArrayOutputStream pcm=new ByteArrayOutputStream();
+        long start=SystemClock.elapsedRealtime(),lastVoice=start;boolean spoke=false;
+        double noise=100;double[] levels=new double[50];int framesSeen=0;int voicedFrames=0,lastVoiceSize=0;
+        try{
+            int min=AudioRecord.getMinBufferSize(RATE,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT);
+            if(min<=0)throw new IOException("녹음 설정 오류");
+            mic=new AudioRecord(MediaRecorder.AudioSource.MIC,RATE,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT,Math.max(min*2,FRAME*8));
+            if(mic.getState()!=AudioRecord.STATE_INITIALIZED)throw new IOException("마이크 초기화 실패");
+            if(running){mic.startRecording();if(Build.VERSION.SDK_INT>=33)h.post(()->{if(running)startKeywordRecognizer();});}
+            byte[] buf=new byte[FRAME];
+            while(running){
+                int n=mic.read(buf,0,buf.length);if(n<0)throw new IOException("마이크 읽기 실패");if(n==0)continue;
+                long now=SystemClock.elapsedRealtime();pcm.write(buf,0,n);
+                // If the device's recognition provider grabs the microphone instead of
+                // consuming the pipe, stop recognition; recording and silence timeout remain.
+                if(Build.VERSION.SDK_INT>=29&&pipeActive){
+                    AudioRecordingConfiguration c=mic.getActiveRecordingConfiguration();
+                    if(c!=null&&c.isClientSilenced())h.post(this::closeRecognition);
+                }
+                if(pipeActive&&!frames.offer(Arrays.copyOf(buf,n)))h.post(this::closeRecognition);
+                double sum=0;for(int k=0;k+1<n;k+=2){short v=(short)((buf[k]&255)|(buf[k+1]<<8));sum+=(double)v*v;}
+                double rms=Math.sqrt(sum/Math.max(1,n/2));
+                levels[framesSeen++%levels.length]=rms;
+                if(framesSeen>=levels.length&&framesSeen%10==0){double[] sorted=levels.clone();Arrays.sort(sorted);noise=Math.max(30,Math.min(3000,sorted[10]));}
+                double threshold=Math.max(280,noise*2.2+80);
+                if(rms>threshold){if(++voicedFrames>=2){spoke=true;lastVoice=now;lastVoiceSize=pcm.size();}}
+                else{voicedFrames=0;if(framesSeen<levels.length)noise=Math.max(30,Math.min(1800,noise*.98+rms*.02));}
+                if(now-lastVoice>=3000||now-start>=19500){running=false;break;}
+            }
+        }catch(Exception e){error="음성 녹음 실패: "+e.getMessage();send=false;}
+        finally{if(mic!=null){try{mic.stop();}catch(Exception ignored){}mic.release();}h.post(()->{closeRecognition();a.voiceCaptureEnded(this);});}
+        if(send&&spoke&&lastVoiceSize>=RATE/5*2){
+            try{
+                byte[] all=pcm.toByteArray();
+                int trim=Math.min(all.length,lastVoiceSize+RATE*2/3);
+                result=encode(Arrays.copyOf(all,trim-(trim%2)));
+            }catch(Exception e){error="음성 변환 실패: "+e.getMessage();if(result!=null)result.delete();result=null;}
+        }
+        if(!send&&result!=null){result.delete();result=null;}
+        final File f=result;final String e=error;
+        h.post(()->a.voiceRecorded(this,f,e));
+    }
+    // Keep the same AAC / MP4 wire format used by Android 1.4–1.6.
+    File encode(byte[] pcm)throws Exception{
+        File out=File.createTempFile("nls_voice",".m4a",a.getCacheDir());
+        MediaCodec codec=null;MediaMuxer mux=null;boolean started=false,success=false;
+        try{
+            MediaFormat fmt=MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC,RATE,1);
+            fmt.setInteger(MediaFormat.KEY_AAC_PROFILE,MediaCodecInfo.CodecProfileLevel.AACObjectLC);
+            fmt.setInteger(MediaFormat.KEY_BIT_RATE,32000);fmt.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE,4096);
+            codec=MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC);codec.configure(fmt,null,null,MediaCodec.CONFIGURE_FLAG_ENCODE);codec.start();
+            mux=new MediaMuxer(out.getAbsolutePath(),MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
+            MediaCodec.BufferInfo info=new MediaCodec.BufferInfo();int pos=0,track=-1;boolean eos=false,done=false;
+            long deadline=SystemClock.elapsedRealtime()+8000;
+            while(!done&&SystemClock.elapsedRealtime()<deadline){
+                if(!eos){int ix=codec.dequeueInputBuffer(10000);if(ix>=0){ByteBuffer b=codec.getInputBuffer(ix);b.clear();int n=Math.min(Math.min(4096,b.remaining()),pcm.length-pos)&~1;long pts=pos*1000000L/(RATE*2L);if(n>0){b.put(pcm,pos,n);codec.queueInputBuffer(ix,0,n,pts,0);pos+=n;}else{codec.queueInputBuffer(ix,0,0,pts,MediaCodec.BUFFER_FLAG_END_OF_STREAM);eos=true;}}}
+                int ix=codec.dequeueOutputBuffer(info,10000);
+                if(ix==MediaCodec.INFO_OUTPUT_FORMAT_CHANGED){track=mux.addTrack(codec.getOutputFormat());mux.start();started=true;}
+                else if(ix>=0){ByteBuffer b=codec.getOutputBuffer(ix);if(info.size>0&&(info.flags&MediaCodec.BUFFER_FLAG_CODEC_CONFIG)==0&&started){b.position(info.offset);b.limit(info.offset+info.size);mux.writeSampleData(track,b,info);}done=(info.flags&MediaCodec.BUFFER_FLAG_END_OF_STREAM)!=0;codec.releaseOutputBuffer(ix,false);}
+            }
+            if(!done||!started)throw new IOException("AAC 변환 시간 초과");
+            mux.stop();started=false;success=true;return out;
+        }finally{if(codec!=null){try{codec.stop();}catch(Exception ignored){}codec.release();}if(mux!=null){if(started)try{mux.stop();}catch(Exception ignored){}mux.release();}if(!success)out.delete();}
+    }
+}
