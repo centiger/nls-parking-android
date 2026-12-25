@@ -93,6 +93,7 @@ final class VoiceCapture {
                 .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
                 .putExtra(RecognizerIntent.EXTRA_LANGUAGE,"ko-KR")
                 .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS,true)
+                .putStringArrayListExtra(RecognizerIntent.EXTRA_BIASING_STRINGS,VoiceBias.endWords())
                 .putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE,true)
                 .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE,readPipe)
                 .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_CHANNEL_COUNT,1)

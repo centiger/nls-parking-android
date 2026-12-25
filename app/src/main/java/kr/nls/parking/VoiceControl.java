@@ -15,7 +15,9 @@ final class VoiceControl implements SensorEventListener {
     final android.content.SharedPreferences prefs;
     volatile String gesture;
     volatile boolean foreground, listening, starting, autoEnabled, ready, dispatching, sessionReady, permissionPending;
-    boolean permissionAsked, forceDefault, usingOnDevice, autoSession;
+    boolean permissionAsked, usingOnDevice, autoSession;
+    volatile boolean preferLocal;
+    int engineOverride;
     int failureCount; long holdUntil;
     volatile String standbyStatus="🎤 음성 대기 준비";
     Runnable dispatchTimeout, partialStop;
@@ -27,7 +29,7 @@ final class VoiceControl implements SensorEventListener {
     VoiceControl(MainActivity a){
         this.a=a;h=a.handler;sensors=(SensorManager)a.getSystemService(Context.SENSOR_SERVICE);
         prefs=a.getSharedPreferences("nls_voice",Context.MODE_PRIVATE);
-        gesture=prefs.getString("gesture","button");autoEnabled=prefs.getBoolean("auto_enabled",true);
+        gesture=prefs.getString("gesture","button");autoEnabled=prefs.getBoolean("auto_enabled",true);preferLocal=prefs.getBoolean("recognition_local",false);
     }
     void setting(String s){
         if(!s.equals("button")&&!s.equals("up")&&!s.equals("down")&&!s.equals("shake"))return;
@@ -37,7 +39,15 @@ final class VoiceControl implements SensorEventListener {
     }
     void resume(){foreground=true;register();RadioService.beforePlayback=receiveHook;h.removeCallbacks(ticker);h.post(ticker);}
     void setReady(boolean value){if(sessionReady==value)return;sessionReady=value;if(!value){if(commandActive()||dispatching)cancelCommand();}else{holdUntil=SystemClock.elapsedRealtime()+250;tick();}}
-    void configureAuto(boolean value){autoEnabled=value;prefs.edit().putBoolean("auto_enabled",value).apply();permissionAsked=false;failureCount=0;forceDefault=false;if(!value){if(commandActive()||dispatching)cancelCommand();}else{holdUntil=SystemClock.elapsedRealtime()+150;tick();}}
+    void configureAuto(boolean value){autoEnabled=value;prefs.edit().putBoolean("auto_enabled",value).apply();permissionAsked=false;failureCount=0;engineOverride=0;if(!value){if(commandActive()||dispatching)cancelCommand();}else{holdUntil=SystemClock.elapsedRealtime()+150;tick();}}
+    void configureRecognition(boolean local){
+        if(preferLocal==local)return;
+        preferLocal=local;prefs.edit().putBoolean("recognition_local",local).apply();
+        engineOverride=0;failureCount=0;
+        if(commandActive()||dispatching)cancelCommand();
+        holdUntil=SystemClock.elapsedRealtime()+180;tick();
+    }
+    boolean localAvailable(){return Build.VERSION.SDK_INT>=31&&SpeechRecognizer.isOnDeviceRecognitionAvailable(a);}
     void permissionResult(boolean granted){permissionPending=false;permissionAsked=true;if(granted){holdUntil=SystemClock.elapsedRealtime()+250;tick();}else standbyStatus="마이크 권한 필요";}
     boolean canListen(){return foreground&&sessionReady&&!a.closing&&RadioService.active&&RadioService.online&&!RadioService.receiving&&!a.isTransmitting();}
     boolean permission(){return a.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED;}
@@ -118,7 +128,7 @@ final class VoiceControl implements SensorEventListener {
     void listen(int token,boolean automatic){
         autoSession=automatic;
         try{
-            usingOnDevice=!forceDefault&&Build.VERSION.SDK_INT>=31&&SpeechRecognizer.isOnDeviceRecognitionAvailable(a);
+            usingOnDevice=localAvailable()&&(!SpeechRecognizer.isRecognitionAvailable(a)||engineOverride==2||(engineOverride==0&&preferLocal));
             sr=usingOnDevice?SpeechRecognizer.createOnDeviceSpeechRecognizer(a):SpeechRecognizer.createSpeechRecognizer(a);
             listening=true;ready=false;
             sr.setRecognitionListener(new RecognitionListener(){
@@ -141,9 +151,10 @@ final class VoiceControl implements SensorEventListener {
             Intent i=new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
                 .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
                 .putExtra(RecognizerIntent.EXTRA_LANGUAGE,"ko-KR")
-                .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS,3)
+                .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS,7)
                 .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS,automatic)
-                .putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE,true);
+                .putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE,usingOnDevice);
+            if(Build.VERSION.SDK_INT>=33)i.putStringArrayListExtra(RecognizerIntent.EXTRA_BIASING_STRINGS,VoiceBias.commandWords());
             sr.startListening(i);
             timeout=()->{if(token==serial&&listening){cancelCommand();holdUntil=SystemClock.elapsedRealtime()+350;standbyStatus=autoEnabled?"음성 대기 재연결":"음성 명령 시간 초과";}};
             h.postDelayed(timeout,automatic?30000:12000);
@@ -154,23 +165,36 @@ final class VoiceControl implements SensorEventListener {
         boolean onDevice=usingOnDevice;
         cancelCommand();
         boolean silence=e==SpeechRecognizer.ERROR_NO_MATCH||e==SpeechRecognizer.ERROR_SPEECH_TIMEOUT;
-        if(silence){failureCount=0;holdUntil=SystemClock.elapsedRealtime()+280;standbyStatus=automatic?"음성 대기 연결 중":"음성을 인식하지 못했습니다";return;}
+        if(silence){failureCount=0;holdUntil=SystemClock.elapsedRealtime()+150;standbyStatus=automatic?"음성 대기 연결 중":"음성을 인식하지 못했습니다";return;}
         if(e==SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS){permissionAsked=true;standbyStatus="마이크 권한 필요";holdUntil=SystemClock.elapsedRealtime()+10000;return;}
-        // A device may expose an on-device engine but have no Korean model.
-        if(onDevice&&(e==SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED||e==SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE||e==SpeechRecognizer.ERROR_CLIENT||e==SpeechRecognizer.ERROR_SERVER||e==SpeechRecognizer.ERROR_NETWORK)){
-            forceDefault=true;failureCount=0;standbyStatus="한국어 인식 서비스 전환";holdUntil=SystemClock.elapsedRealtime()+550;return;
-        }
+        // A provider may not have a Korean model or may be temporarily unavailable.
         failureCount=Math.min(6,failureCount+1);
-        if(onDevice&&failureCount>=2){forceDefault=true;failureCount=0;}
+        boolean hard=e==SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED||e==SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE||e==SpeechRecognizer.ERROR_CLIENT||e==SpeechRecognizer.ERROR_SERVER||e==SpeechRecognizer.ERROR_NETWORK||e==SpeechRecognizer.ERROR_NETWORK_TIMEOUT;
+        if(engineOverride==0&&hard&&(onDevice||failureCount>=2)){
+            if(onDevice&&SpeechRecognizer.isRecognitionAvailable(a)){engineOverride=1;}
+            else if(!onDevice&&localAvailable()){engineOverride=2;}
+            if(engineOverride!=0){failureCount=0;standbyStatus="한국어 인식 서비스 전환";holdUntil=SystemClock.elapsedRealtime()+500;return;}
+        }
         holdUntil=SystemClock.elapsedRealtime()+Math.min(15000,500L*(1L<<failureCount));
         standbyStatus=automatic?"음성 인식 재연결":"음성 인식 실패 · 다시 시도";
         if(!automatic)a.message(standbyStatus);
     }
     void deliver(Bundle b,boolean automatic){
-        String text=best(b);
+        org.json.JSONArray candidates=new org.json.JSONArray();
+        if(b!=null){
+            ArrayList<String> results=b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
+            float[] scores=b.getFloatArray(SpeechRecognizer.CONFIDENCE_SCORES);
+            if(results!=null)for(int k=0;k<Math.min(7,results.size());k++){
+                String text=results.get(k);if(text==null||text.trim().isEmpty())continue;
+                try{org.json.JSONObject entry=new org.json.JSONObject();entry.put("text",text.trim());
+                    if(scores!=null&&k<scores.length&&scores[k]>=0&&scores[k]<=1)entry.put("confidence",scores[k]);
+                    candidates.put(entry);
+                }catch(org.json.JSONException ignored){}
+            }
+        }
         cancelCommand();failureCount=0;
         holdUntil=SystemClock.elapsedRealtime()+350;
-        if(text.isEmpty()||!canListen())return;
+        if(candidates.length()==0||!canListen())return;
         // Main thread serial protects against queued stale commands and audio-loop echoes.
         final int token=serial;
         dispatching=true;standbyStatus="음성 명령 처리 중";
@@ -178,8 +202,7 @@ final class VoiceControl implements SensorEventListener {
         h.postDelayed(dispatchTimeout,16000);
         h.postDelayed(()->{
             if(token!=serial||!dispatching||!canListen()||(automatic&&!autoEnabled)){handled(token);return;}
-            if(VoiceKeywords.startWord(text)){a.beginTalk(RadioService.deviceId,true);return;}
-            a.voiceCommand(text,automatic,token);
+            a.voiceCommand(candidates,automatic,token);
         },240);
     }
     boolean canDispatch(int token){return token==serial&&dispatching&&canListen();}

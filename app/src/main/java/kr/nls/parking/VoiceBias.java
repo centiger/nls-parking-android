@@ -1,0 +1,22 @@
+package kr.nls.parking;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+
+/** Hints only: the speech service may ignore them. Validation is separate. */
+final class VoiceBias {
+    static ArrayList<String> commandWords(){
+        ArrayList<String> words=new ArrayList<>(Arrays.asList(
+            "무전", "무선", "무전 송신","무전 송출","무선 송신","무선 송출","무전 시작","무전기 켜줘",
+            "채워줘","비워줘","채우기","비우기","주차 완료","출차 완료","빈자리","사용 불가","사용 가능","사용 불가 해제",
+            "몇 자리 남았어","방금 명령 취소","번부터","번에서","번까지",
+            "A구역","B구역","C구역","D구역","E구역","F구역",
+            "후문","울타리","측면도로","농구장","테니스코트","체육관 왼쪽","체육관 오른쪽"));
+        int[] max={15,7,16,14,8,10};
+        for(int z=0;z<max.length;z++){
+            for(int n=1;n<=max[z];n++)words.add(String.valueOf((char)('A'+z))+n);
+        }
+        return words;
+    }
+    static ArrayList<String> endWords(){return new ArrayList<>(Arrays.asList("이상","완료","끝","롸저","로저","오버","송신 완료","송출 완료","무전 종료"));}
+}
