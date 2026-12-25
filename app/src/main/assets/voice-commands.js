@@ -52,3 +52,20 @@ export function parseVoice(input){
  if(query)return {type:'query',ids:[...selected]};
  return {type:'parking',ids:[...selected],value:unblock||empty?0:blocked?2:1,unblock};
 }
+
+
+// Automatic standby hears incidental conversation as well as commands.
+// Only explicit requests may mutate parking. The one-shot gesture parser retains
+// the more permissive natural language behavior.
+export function parsePassiveVoice(input){
+ const s=String(input??'').trim().replace(/[,.!?·]+$/,'').trim();
+ const c=parseVoice(s);
+ if(c.type==='radio')return c;
+ if(c.type==='undo')return /^(?:방금|마지막)\s*(?:명령|변경|작업|실행)/.test(s)?c:{type:'unknown'};
+ if(c.type==='query')return /(?:알려\s*(?:줘|주세요)|몇\s*(?:대|개|자리|칸).*(?:남았어|남았나요|있어|있나요)|얼마나\s*남았어|현황\s*(?:알려줘|보여줘))$/.test(s)?c:{type:'unknown'};
+ if(c.type==='parking'||c.type==='invalid'){
+  const request=/(?:채워(?:\s*(?:줘|주세요))?|채우(?:기|세요)|비워(?:\s*(?:줘|주세요))?|비우(?:기|세요)|주차\s*(?:완료|처리(?:해\s*(?:줘|주세요))?|해\s*(?:줘|주세요))|출차\s*(?:처리(?:해\s*(?:줘|주세요))?|완료)|사용\s*불가\s*(?:설정|해제)(?:해\s*(?:줘|주세요))?|(?:막아|차단)\s*(?:줘|주세요)|사용\s*가능(?:으로|하게)\s*(?:처리)?(?:해\s*(?:줘|주세요))?)$/.test(s);
+  return request?c:{type:'unknown'};
+ }
+ return {type:'unknown'};
+}

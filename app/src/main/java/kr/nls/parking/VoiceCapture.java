@@ -17,11 +17,12 @@ final class VoiceCapture {
     final Handler h;
     volatile boolean running=true, send=true;
     volatile boolean pipeActive=false;
-    final ArrayBlockingQueue<byte[]> frames=new ArrayBlockingQueue<>(32);
+    volatile ArrayBlockingQueue<byte[]> frames=new ArrayBlockingQueue<>(32);
     SpeechRecognizer recognizer;
     ParcelFileDescriptor readPipe;
     volatile ParcelFileDescriptor writePipe;
-    Runnable terminal;
+    Runnable terminal, keywordRetry;
+    volatile int keywordGeneration; int keywordRestarts; boolean keywordDefault, keywordUsingOnDevice;
     volatile boolean recognizedSpeech;
     VoiceCapture(MainActivity a){this.a=a;h=a.handler;}
 
@@ -33,6 +34,7 @@ final class VoiceCapture {
         running=false;
     }
     void closeRecognition(){
+        ++keywordGeneration;if(keywordRetry!=null){h.removeCallbacks(keywordRetry);keywordRetry=null;}
         if(terminal!=null){h.removeCallbacks(terminal);terminal=null;}
         pipeActive=false;
         frames.clear();
@@ -57,19 +59,34 @@ final class VoiceCapture {
             else{terminal=()->{if(running)a.finishVoice(this,true);};h.postDelayed(terminal,550);}
         }
     }
+    void rearmKeyword(boolean fallback){
+        closeRecognition();
+        if(!running||keywordRestarts>=3)return;
+        if(fallback)keywordDefault=true;
+        keywordRestarts++;
+        keywordRetry=()->{if(running)startKeywordRecognizer();};
+        h.postDelayed(keywordRetry,260);
+    }
     void startKeywordRecognizer(){
+        if(!running)return;
+        final int epoch=++keywordGeneration;
         try{
             if(!SpeechRecognizer.isRecognitionAvailable(a)&&!SpeechRecognizer.isOnDeviceRecognitionAvailable(a))return;
             ParcelFileDescriptor[] p=ParcelFileDescriptor.createPipe();readPipe=p[0];writePipe=p[1];
-            recognizer=SpeechRecognizer.isOnDeviceRecognitionAvailable(a)?SpeechRecognizer.createOnDeviceSpeechRecognizer(a):SpeechRecognizer.createSpeechRecognizer(a);
+            keywordUsingOnDevice=!keywordDefault&&SpeechRecognizer.isOnDeviceRecognitionAvailable(a);recognizer=keywordUsingOnDevice?SpeechRecognizer.createOnDeviceSpeechRecognizer(a):SpeechRecognizer.createSpeechRecognizer(a);
             recognizer.setRecognitionListener(new RecognitionListener(){
                 public void onReadyForSpeech(Bundle b){} public void onBeginningOfSpeech(){} public void onRmsChanged(float f){} public void onBufferReceived(byte[] b){} public void onEndOfSpeech(){}
-                public void onError(int e){closeRecognition();}
-                public void onResults(Bundle b){result(b,true);closeRecognition();}
-                public void onPartialResults(Bundle b){result(b,false);}
+                boolean current(){return running&&epoch==keywordGeneration;}
+                public void onError(int e){if(!current())return;
+                    if(keywordUsingOnDevice&&(e==SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED||e==SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE||e==SpeechRecognizer.ERROR_CLIENT)){rearmKeyword(true);return;}
+                    if(e==SpeechRecognizer.ERROR_NO_MATCH||e==SpeechRecognizer.ERROR_SPEECH_TIMEOUT){rearmKeyword(false);return;}
+                    closeRecognition();a.message("종료어 인식 제한 · 3초 무음으로 종료");
+                }
+                public void onResults(Bundle b){if(!current())return;result(b,true);if(running&&epoch==keywordGeneration)rearmKeyword(false);}
+                public void onPartialResults(Bundle b){if(current())result(b,false);}
                 public void onEvent(int t,Bundle b){}
-                public void onSegmentResults(Bundle b){result(b,true);}
-                public void onEndOfSegmentedSession(){closeRecognition();}
+                public void onSegmentResults(Bundle b){if(current())result(b,true);}
+                public void onEndOfSegmentedSession(){if(current())rearmKeyword(false);}
             });
             Intent i=new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
                 .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
@@ -81,10 +98,10 @@ final class VoiceCapture {
                 .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_ENCODING,AudioFormat.ENCODING_PCM_16BIT)
                 .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_SAMPLING_RATE,RATE)
                 .putExtra(RecognizerIntent.EXTRA_SEGMENTED_SESSION,RecognizerIntent.EXTRA_AUDIO_SOURCE);
-            pipeActive=true;recognizer.startListening(i);
+            final ArrayBlockingQueue<byte[]> queue=new ArrayBlockingQueue<>(32);frames=queue;pipeActive=true;recognizer.startListening(i);
             final ParcelFileDescriptor out=writePipe;
             new Thread(()->{try(OutputStream stream=new ParcelFileDescriptor.AutoCloseOutputStream(out)){
-                while(pipeActive||!frames.isEmpty()){byte[] f=frames.poll(100,java.util.concurrent.TimeUnit.MILLISECONDS);if(f!=null)stream.write(f);}
+                while(epoch==keywordGeneration&&(pipeActive||!queue.isEmpty())){byte[] f=queue.poll(100,java.util.concurrent.TimeUnit.MILLISECONDS);if(f!=null&&epoch==keywordGeneration)stream.write(f);}
             }catch(Exception ignored){}},"nls-recognition-pipe").start();
         }catch(Exception e){closeRecognition();}
     }
@@ -107,9 +124,9 @@ final class VoiceCapture {
                 // consuming the pipe, stop recognition; recording and silence timeout remain.
                 if(Build.VERSION.SDK_INT>=29&&pipeActive){
                     AudioRecordingConfiguration c=mic.getActiveRecordingConfiguration();
-                    if(c!=null&&c.isClientSilenced())h.post(this::closeRecognition);
+                    if(c!=null&&c.isClientSilenced()){pipeActive=false;h.post(()->{closeRecognition();a.message("종료어 인식 제한 · 3초 무음으로 종료");});}
                 }
-                if(pipeActive&&!frames.offer(Arrays.copyOf(buf,n)))h.post(this::closeRecognition);
+                if(pipeActive&&!frames.offer(Arrays.copyOf(buf,n))){pipeActive=false;h.post(()->{closeRecognition();a.message("종료어 인식 제한 · 3초 무음으로 종료");});}
                 double sum=0;for(int k=0;k+1<n;k+=2){short v=(short)((buf[k]&255)|(buf[k+1]<<8));sum+=(double)v*v;}
                 double rms=Math.sqrt(sum/Math.max(1,n/2));
                 levels[framesSeen++%levels.length]=rms;
@@ -121,10 +138,10 @@ final class VoiceCapture {
             }
         }catch(Exception e){error="음성 녹음 실패: "+e.getMessage();send=false;}
         finally{if(mic!=null){try{mic.stop();}catch(Exception ignored){}mic.release();}h.post(()->{closeRecognition();a.voiceCaptureEnded(this);});}
-        if(send&&spoke&&lastVoiceSize>=RATE/5*2){
+        if(send&&(spoke||recognizedSpeech)&&pcm.size()>=RATE/5*2){
             try{
                 byte[] all=pcm.toByteArray();
-                int trim=Math.min(all.length,lastVoiceSize+RATE*2/3);
+                int trim=recognizedSpeech&&lastVoiceSize<RATE/5*2?all.length:Math.min(all.length,lastVoiceSize+RATE*2/3);
                 result=encode(Arrays.copyOf(all,trim-(trim%2)));
             }catch(Exception e){error="음성 변환 실패: "+e.getMessage();if(result!=null)result.delete();result=null;}
         }

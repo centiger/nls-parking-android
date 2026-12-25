@@ -1,7 +1,7 @@
 package kr.nls.parking;
 import android.app.*;import android.media.MediaRecorder;import android.util.Base64;import com.google.firebase.database.*;import java.io.*;import android.os.*;import android.content.*;import android.content.pm.PackageManager;import android.webkit.*;import androidx.webkit.WebViewAssetLoader;import com.google.firebase.*;import com.google.firebase.auth.*;
 public class MainActivity extends Activity {
- VoiceControl voice; volatile VoiceCapture voiceCapture; volatile boolean voiceMode=false, voicePreparing=false; WebView w; PermissionRequest pending; volatile MediaRecorder recorder; java.io.File recording; volatile boolean held, acquiring, sending; int generation; Handler handler=new Handler(Looper.getMainLooper()); DatabaseReference floor; String origin="https://appassets.androidplatform.net";
+ VoiceControl voice; volatile VoiceCapture voiceCapture; volatile boolean voiceMode=false, voicePreparing=false, manualPreparing=false; WebView w; PermissionRequest pending; volatile MediaRecorder recorder; java.io.File recording; volatile boolean held, acquiring, sending; int generation; Handler handler=new Handler(Looper.getMainLooper()); DatabaseReference floor; String origin="https://appassets.androidplatform.net";
  public void onCreate(Bundle b){super.onCreate(b);voice=new VoiceControl(this);setVolumeControlStream(android.media.AudioManager.STREAM_MUSIC); if(FirebaseApp.getApps(this).isEmpty())FirebaseApp.initializeApp(this,new FirebaseOptions.Builder().setApiKey("AIzaSyDqVrb-KMOzMv160vuktgL-j4e6pIi6j2E").setApplicationId("1:662746409577:web:139190e40bf175c9acd0f8").setProjectId("donong-park").setDatabaseUrl("https://donong-park-default-rtdb.asia-southeast1.firebasedatabase.app").build());
  w=new WebView(this);setContentView(w);w.getSettings().setJavaScriptEnabled(true);w.getSettings().setDomStorageEnabled(true);w.getSettings().setMediaPlaybackRequiresUserGesture(false);w.getSettings().setAllowFileAccess(false);w.getSettings().setAllowContentAccess(false);
  WebViewAssetLoader loader=new WebViewAssetLoader.Builder().addPathHandler("/assets/",new WebViewAssetLoader.AssetsPathHandler(this)).build();
@@ -9,7 +9,7 @@ public class MainActivity extends Activity {
  w.setWebChromeClient(new WebChromeClient(){public void onPermissionRequest(PermissionRequest r){runOnUiThread(()->{if(!origin.equals(r.getOrigin().toString())||!java.util.Arrays.asList(r.getResources()).contains(PermissionRequest.RESOURCE_AUDIO_CAPTURE)){r.deny();return;}if(checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED)r.grant(new String[]{PermissionRequest.RESOURCE_AUDIO_CAPTURE});else{pending=r;requestPermissions(new String[]{android.Manifest.permission.RECORD_AUDIO},1);}});}public void onPermissionRequestCanceled(PermissionRequest r){if(pending==r)pending=null;}});
  w.addJavascriptInterface(new Bridge(),"NLSNative");w.loadUrl(origin+"/assets/index.html");handler.postDelayed(()->Updater.check(this,false),2500);if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED)requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS},2);
  }
- public void onRequestPermissionsResult(int r,String[] p,int[] g){super.onRequestPermissionsResult(r,p,g);if(r==3){message(g.length>0&&g[0]==PackageManager.PERMISSION_GRANTED?"마이크 허용 완료 · 다시 실행하세요":"마이크 권한을 설정에서 허용하세요");}if(r==1&&pending!=null){if(g.length>0&&g[0]==PackageManager.PERMISSION_GRANTED)pending.grant(new String[]{PermissionRequest.RESOURCE_AUDIO_CAPTURE});else pending.deny();pending=null;}}
+ public void onRequestPermissionsResult(int r,String[] p,int[] g){super.onRequestPermissionsResult(r,p,g);if(r==3){boolean granted=g.length>0&&g[0]==PackageManager.PERMISSION_GRANTED;voice.permissionResult(granted);message(granted?"마이크 허용 완료 · 음성 대기 시작":"마이크 권한을 설정에서 허용하세요");}if(r==1&&pending!=null){if(g.length>0&&g[0]==PackageManager.PERMISSION_GRANTED)pending.grant(new String[]{PermissionRequest.RESOURCE_AUDIO_CAPTURE});else pending.deny();pending=null;}}
  void reply(boolean ok){if(w!=null)w.evaluateJavascript("window.nativeResult("+ok+")",null);}
  void message(String text){if(w!=null)w.evaluateJavascript("window.nativeTxStatus("+org.json.JSONObject.quote(text)+")",null);}
  long clock(){return System.currentTimeMillis()+RadioService.serverOffset;}
@@ -17,14 +17,14 @@ public class MainActivity extends Activity {
  String lease; Runnable limit=()->endTalk(true);
  android.media.ToneGenerator tone; boolean closing;
  void beep(int type,int ms){try{if(tone==null)tone=new android.media.ToneGenerator(android.media.AudioManager.STREAM_MUSIC,65);tone.startTone(type,ms);}catch(Exception ignored){}}
- boolean isTransmitting(){return held||acquiring||sending||recorder!=null||voiceCapture!=null||voicePreparing;}
+ boolean isTransmitting(){return held||acquiring||sending||recorder!=null||voiceCapture!=null||voicePreparing||manualPreparing;}
  boolean voiceTransmission(){return voiceMode&&isTransmitting()&&!sending;}
- void voiceCommand(String text){if(w!=null)w.evaluateJavascript("window.nativeVoiceCommand("+org.json.JSONObject.quote(text)+")",null);}
+ void voiceCommand(String text,boolean automatic,int token){if(w!=null)w.evaluateJavascript("window.nativeVoiceCommand("+org.json.JSONObject.quote(text)+","+automatic+","+token+")",null);}
  void beginTalk(String id){beginTalk(id,false);}
  void beginTalk(String id,boolean automatic){
   if(isTransmitting()||!voice.foreground||!RadioService.active||RadioService.receiving||!RadioService.online){if(automatic)message("무전 사용 중 · 잠시 후 다시 시도");return;}
   if(checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED){requestPermissions(new String[]{android.Manifest.permission.RECORD_AUDIO},3);return;}
-  voice.cancelCommand();voiceMode=automatic;held=true;acquiring=true;int g=++generation;String token=java.util.UUID.randomUUID().toString();lease=token;
+  boolean fromRecognition=voice.commandActive()||voice.dispatching;voice.cancelCommand();voiceMode=automatic;held=true;acquiring=true;int g=++generation;String token=java.util.UUID.randomUUID().toString();lease=token;
   floor=FirebaseDatabase.getInstance().getReference("radio24/floor");message("무전 채널 연결 중");
   floor.runTransaction(new Transaction.Handler(){
    public Transaction.Result doTransaction(MutableData d){Long until=d.child("until").getValue(Long.class);if(until!=null&&until>clock())return Transaction.abort();java.util.Map<String,Object> m=new java.util.HashMap<>();m.put("id",id);m.put("name",RadioService.memberName);m.put("token",token);m.put("until",clock()+(automatic?35000:25000));d.setValue(m);return Transaction.success(d);}
@@ -35,7 +35,7 @@ public class MainActivity extends Activity {
       if(!held||g!=generation||!RadioService.active||!RadioService.online||!voice.foreground||RadioService.receiving){voicePreparing=false;held=false;voiceMode=false;releaseFloor(token);return;}
       voicePreparing=false;voiceCapture=new VoiceCapture(MainActivity.this);message("음성 송신 · 종료어 또는 3초 무음");voiceCapture.start();handler.postDelayed(limit,20000);
     });return;}
-    try{recording=File.createTempFile("nls_tx",".m4a",getCacheDir());recorder=new MediaRecorder();recorder.setAudioSource(MediaRecorder.AudioSource.MIC);recorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4);recorder.setAudioEncoder(MediaRecorder.AudioEncoder.AAC);recorder.setAudioChannels(1);recorder.setAudioSamplingRate(44100);recorder.setAudioEncodingBitRate(48000);recorder.setOutputFile(recording.getAbsolutePath());recorder.prepare();recorder.start();beep(android.media.ToneGenerator.TONE_PROP_ACK,100);message("녹음 중 · 떼면 전송");handler.postDelayed(limit,20000);}catch(Exception ex){endTalk(false);message("마이크 오류: "+ex.getMessage());}
+    manualPreparing=true;Runnable recordManual=()->{if(g!=generation){releaseFloor(token);return;}manualPreparing=false;if(!held||!voice.foreground||!RadioService.active||!RadioService.online||RadioService.receiving){held=false;releaseFloor(token);return;}try{recording=File.createTempFile("nls_tx",".m4a",getCacheDir());recorder=new MediaRecorder();recorder.setAudioSource(MediaRecorder.AudioSource.MIC);recorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4);recorder.setAudioEncoder(MediaRecorder.AudioEncoder.AAC);recorder.setAudioChannels(1);recorder.setAudioSamplingRate(44100);recorder.setAudioEncodingBitRate(48000);recorder.setOutputFile(recording.getAbsolutePath());recorder.prepare();recorder.start();beep(android.media.ToneGenerator.TONE_PROP_ACK,100);message("녹음 중 · 떼면 전송");handler.postDelayed(limit,20000);}catch(Exception ex){endTalk(false);message("마이크 오류: "+ex.getMessage());}};if(fromRecognition)handler.postDelayed(recordManual,200);else recordManual.run();
    }},false);
  }
  void finishVoice(VoiceCapture c,boolean send){if(c==voiceCapture)endTalk(send);}
@@ -50,6 +50,7 @@ public class MainActivity extends Activity {
  }
  void endTalk(boolean send){
   held=false;generation++;handler.removeCallbacks(limit);
+  if(manualPreparing){manualPreparing=false;releaseFloor(lease);message("수신 대기");return;}
   if(voicePreparing){voicePreparing=false;voiceMode=false;voice.clearCue();releaseFloor(lease);message("수신 대기");return;}
   if(voiceCapture!=null){voiceCapture.finish(send);voiceCapture.closeRecognition();sending=send;message(send?"음성 전송 준비 중":"수신 대기");return;}
   if(recorder==null)return;
@@ -66,11 +67,18 @@ public class MainActivity extends Activity {
  class Bridge { @JavascriptInterface public String sender(){return RadioService.sender;} @JavascriptInterface public void updates(){runOnUiThread(()->Updater.check(MainActivity.this,true));}@JavascriptInterface public void talkStart(String id){runOnUiThread(()->beginTalk(id));} @JavascriptInterface public void talkEnd(){runOnUiThread(()->endTalk(true));} @JavascriptInterface public void talkCancel(){runOnUiThread(()->endTalk(false));} @JavascriptInterface public boolean transmitting(){return isTransmitting();}
  @JavascriptInterface public boolean voiceTransmission(){return MainActivity.this.voiceTransmission();}
  @JavascriptInterface public boolean voiceListening(){return voice.commandActive();}
+ @JavascriptInterface public boolean voiceAuto(){return voice.autoEnabled;}
+ @JavascriptInterface public String voiceStatus(){return voice.standbyStatus;}
+ @JavascriptInterface public void setVoiceAuto(boolean value){runOnUiThread(()->voice.configureAuto(value));}
+ @JavascriptInterface public void voiceReady(boolean value){runOnUiThread(()->voice.setReady(value));}
+ @JavascriptInterface public void voiceToggle(){runOnUiThread(()->voice.toggleAuto());}
+ @JavascriptInterface public boolean voiceCanDispatch(int token){return voice.canDispatch(token);}
+ @JavascriptInterface public void voiceHandled(int token){runOnUiThread(()->voice.handled(token));}
  @JavascriptInterface public String gesture(){return voice.gesture;}
  @JavascriptInterface public void setGesture(String value){runOnUiThread(()->voice.setting(value));}
  @JavascriptInterface public void voiceActivate(){runOnUiThread(()->voice.activate());}
  @JavascriptInterface public void voiceRadio(){runOnUiThread(()->beginTalk(RadioService.deviceId,true));}
  @JavascriptInterface public void voiceStop(){runOnUiThread(()->endTalk(true));}
- @JavascriptInterface public void feedback(){runOnUiThread(()->voice.vibrate());}
+ @JavascriptInterface public void feedback(){runOnUiThread(()->voice.feedback());}
  @JavascriptInterface public boolean online(){return RadioService.online;}@JavascriptInterface public boolean needsPassword(){return FirebaseAuth.getInstance().getCurrentUser()==null;} @JavascriptInterface public void connect(String password,String id,String name){runOnUiThread(()->{Runnable start=()->{try{FirebaseDatabase.getInstance().goOnline();Intent i=new Intent(MainActivity.this,RadioService.class).putExtra("id",id).putExtra("name",name);startForegroundService(i);reply(true);}catch(Exception e){reply(false);}};if(FirebaseAuth.getInstance().getCurrentUser()!=null)start.run();else FirebaseAuth.getInstance().signInWithEmailAndPassword("nls@nsl.com",password).addOnCompleteListener(t->{if(t.isSuccessful())start.run();else reply(false);});});} @JavascriptInterface public void stop(){runOnUiThread(()->{closing=true;voice.pause();endTalk(false);RadioService.shutdown();stopService(new Intent(MainActivity.this,RadioService.class));if(tone!=null){tone.release();tone=null;}if(w!=null){w.stopLoading();w.loadUrl("about:blank");}FirebaseDatabase.getInstance().goOffline();finishAndRemoveTask();});} @JavascriptInterface public boolean active(){return RadioService.active;} @JavascriptInterface public boolean receiving(){return RadioService.receiving;} }
 }
