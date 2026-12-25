@@ -9,8 +9,9 @@ const num='(?:[0-9]+|'+Object.keys(words).sort((a,b)=>b.length-a.length).join('|
 const nval=s=>/^\d+$/.test(s)?Number(s):words[s];
 const normalized=s=>String(s??'').normalize('NFKC').toLowerCase().replace(/에이|애이/g,'a').replace(/(?:비이|삐|비)(?=\s*(?:[0-9일이삼사오육칠팔구십열한두세네원투]|구역|존))/g,'b').replace(/(?:씨이|씨|시)(?=\s*(?:[0-9일이삼사오육칠팔구십열]|구역|존))/g,'c').replace(/(?:디이|띠|디)(?=\s*(?:[0-9일이삼사오육칠팔구십열]|구역|존))/g,'d').replace(/이이(?=\s*(?:[0-9일이삼사오육칠팔구십열]|구역|존))/g,'e').replace(/이(?=\s*(?:[0-9]|구역|존))/g,'e').replace(/에프|애프|에푸|애푸/g,'f').replace(/\s+/g,' ').trim();
 const radio=s=>/^(?:(?:주차\s*관리|nls|엔엘에스)\s*[,!]?\s*)?(?:(?:무전|무선)\s*(?:좀\s*)?(?:송신|송출|발신|시작|보내(?:\s*줘|\s*주세요|기)?|할게|하기|해(?:줘|주세요)?|통신(?:시작)?)|(?:무전기|무전)\s*(?:켜(?:줘|주세요)?|연결|열어(?:줘|주세요)?)|(?:송신|송출)\s*(?:시작|해줘|해주세요))(?:\s*(?:시작|해\s*줘|해\s*주세요|할게|할까요|합니다|할래|해주세요|해|줘|주세요|요|좀|부탁해))*[.!?\s]*$/i.test(s);
+export const normalizeFillAlias=input=>String(input??'').replace(/(?:색\s*)?칠\s*해/g,'채워').replace(/(?:색\s*)?칠\s*하기/g,'채우기');
 export function parseVoice(input){
- const original=String(input??'').trim();
+ const original=normalizeFillAlias(input).trim();
  if(!original)return {type:'unknown'};
  if(radio(original))return {type:'radio'};
  if(/(?:취소|하지\s*마|하지\s*않|안\s*(?:채워|비워|해)|그만|중지|아니야|말고)/.test(original)){
@@ -60,7 +61,7 @@ export function parseVoice(input){
 // Only explicit requests may mutate parking. The one-shot gesture parser retains
 // the more permissive natural language behavior.
 export function parsePassiveVoice(input){
- const s=String(input??'').trim().replace(/[,.!?·]+$/,'').trim();
+ const s=normalizeFillAlias(input).trim().replace(/[,.!?·]+$/,'').trim();
  const c=parseVoice(s);
  if(c.type==='radio')return c;
  if(c.type==='undo')return /^(?:방금|마지막)\s*(?:명령|변경|작업|실행)/.test(s)?c:{type:'unknown'};

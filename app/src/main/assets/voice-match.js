@@ -1,9 +1,9 @@
 // Field-oriented recognition post-processing. Only zone pronunciation and
 // command words may be repaired; never map one valid parking number to another.
-import {parsePassiveVoice,parseVoice} from './voice-commands.js';
+import {parsePassiveVoice,parseVoice,normalizeFillAlias} from './voice-commands.js';
 
 const validTypes=new Set(['radio','parking','query','undo']);
-const deny=/(?:하지\s*마|하지\s*말|하지\s*않|하지\s*못|안\s*(?:채워|비워|해|할|하겠)|취소해라|아니야|말고|아니\s+(?:채워|비워)|그만|중지)/;
+const deny=/(?:(?:주지|채우지|비우지)\s*(?:마|말|않)|하지\s*마|하지\s*말|하지\s*않|하지\s*못|안\s*(?:채워|비워|(?:색\s*)?칠\s*해|해|할|하겠)|취소해라|아니야|말고|아니\s+(?:채워|비워|(?:색\s*)?칠\s*해)|그만|중지)/;
 const zonePrefix=/^(?:(?:자|저기|주차\s*관리|엔엘에스|nls)\s*[,!]?\s*)?(?:[a-f](?=\s*(?:\d|구역|존|전체|모두|[일이삼사오육칠팔구십열]))|(?:에이|애이|비이|비|삐|씨이|씨|시|디이|디|띠|이이|이|에프|애프|에푸|애푸)(?=\s*(?:\d|구역|존|[일이삼사오육칠팔구십열한두세네원투]))|울타리|펜스|측면\s*도로|후문|농구장|농구\s*장|테니스\s*코트|체육관\s*(?:왼쪽|오른쪽|좌측|우측))/i;
 
 function trim(s){
@@ -36,7 +36,7 @@ function radioMatch(text){
  return null;
 }
 function corrected(text){
- return text.replace(/^(?:자|저기|잠깐만|주차\s*관리|엔엘에스|nls)\s*[,!]?\s*/i,'')
+ return normalizeFillAlias(text).replace(/^(?:자|저기|잠깐만|주차\s*관리|엔엘에스|nls)\s*[,!]?\s*/i,'')
  .replace(/농구\s+장/g,'농구장')
  .replace(/(?:체육간|체육관)\s*(?:왼편|왼쪽|좌측)/g,'체육관 왼쪽')
  .replace(/(?:체육간|체육관)\s*(?:오른편|오른쪽|우측)/g,'체육관 오른쪽')
@@ -71,7 +71,7 @@ function signature(c){
  return JSON.stringify([c.type,c.type==='parking'?c.value:null,!!c.unblock,[...(c.ids||[])].sort()]);
 }
 function conf(v){return typeof v==='number'&&v>=0&&v<=1?v:null;}
-function domain(s){return zonePrefix.test(s)||/무전|무선|무젠|무진|송신|송출|채워|체워|비워|주차|출차|빈\s*자리|명령|구역/.test(s);}
+function domain(s){return zonePrefix.test(s)||/무전|무선|무젠|무진|송신|송출|채워|체워|칠\s*해|비워|주차|출차|빈\s*자리|명령|구역/.test(s);}
 
 // A valid alternate can rescue a distorted top transcript. Do not choose between
 // different valid bay numbers or opposite actions unless the leading confidence
