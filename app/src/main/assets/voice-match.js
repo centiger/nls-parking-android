@@ -1,6 +1,7 @@
 // Field-oriented recognition post-processing. Only zone pronunciation and
 // command words may be repaired; never map one valid parking number to another.
 import {parsePassiveVoice,parseVoice,normalizeFillAlias} from './voice-commands.js';
+import {radioIntent,radioVeto,hasRadioCue} from './radio-intent.js';
 
 const validTypes=new Set(['radio','parking','query','undo']);
 const deny=/(?:(?:주지|채우지|비우지)\s*(?:마|말|않)|하지\s*마|하지\s*말|하지\s*않|하지\s*못|안\s*(?:채워|비워|(?:색\s*)?칠\s*해|해|할|하겠)|취소해라|아니야|말고|아니\s+(?:채워|비워|(?:색\s*)?칠\s*해)|그만|중지)/;
@@ -10,31 +11,6 @@ function trim(s){
  return String(s??'').normalize('NFKC').replace(/[「」“”‘’]/g,'').replace(/\s+/g,' ').trim().replace(/[,.!?·。]+$/,'').trim();
 }
 
-// Restricted fuzzy matching: whole utterance must be a short radio command.
-// One known prefix/action may be slightly distorted, but not both at once.
-const radioPrefixes=['무전','무선','무전기','무선기'];
-const prefixAliases=['무젠','무진','무존','무슨','무션','무신'];
-const radioActions=['송신','송출','발신','시작','연결','켜줘','해줘','보내줘','통신시작'];
-const actionAliases={'송심':'송신','송씬':'송신','송진':'송신','송싣':'송신','성신':'송신','송쉰':'송신','송싱':'송신','송친':'송신','종신':'송신','송신해':'송신','송실':'송신','송춘':'송출','송촐':'송출','송철':'송출','송쭐':'송출','송충':'송출','송츨':'송출','성출':'송출'};
-function radioMatch(text){
- if(deny.test(text)||/뭐야|무엇|왜|방법|버튼|어떻게|테스트|할까요|할까|아냐|않|하지|말자|기능|설정|했어|했니|됐어|되나요|되니|인가|인지|지금부터/.test(text))return null;
- let s=text.toLowerCase().replace(/^(?:(?:주차\s*관리|엔엘에스|nls|자|저기)\s*[,!]?\s*)/,'').replace(/\s+/g,'');
- if(s==='무전'||s==='무선')return {type:'radio',fuzzy:false};
- if(parseVoice(text).type==='radio')return {type:'radio',fuzzy:false};
- // Strip polite tails without accepting arbitrary radio-related conversation.
- s=s.replace(/(?:좀)?(?:시작해줘|시작해주세요|해주라|해줘|해주세요|합니다|할게|할래|해주세요|부탁해|좀|요)$/,'');
- for(const pre of [...radioPrefixes,...prefixAliases]){
-  if(!s.startsWith(pre))continue;
-  const action=s.slice(pre.length).replace(/^좀/,'');
-  if(!action)continue;
-  const exactPrefix=radioPrefixes.includes(pre),exactAction=radioActions.includes(action);
-  if(exactPrefix&&exactAction)return {type:'radio',fuzzy:false};
-  if(!exactPrefix&&exactAction&&['송신','송출','발신','시작'].includes(action))return {type:'radio',fuzzy:true};
-  // No unrestricted edit distance on numbers or full sentences.
-  if(exactPrefix&&actionAliases[action])return {type:'radio',fuzzy:true};
- }
- return null;
-}
 function corrected(text){
  return normalizeFillAlias(text).replace(/^(?:자|저기|잠깐만|주차\s*관리|엔엘에스|nls)\s*[,!]?\s*/i,'')
  .replace(/농구\s+장/g,'농구장')
@@ -52,8 +28,8 @@ function corrected(text){
 export function matchVoice(input){
  const text=trim(input);
  if(!text)return {type:'unknown',text};
- const radio=radioMatch(text);
- if(radio)return {...radio,text,normalized:text};
+ const radio=radioIntent(text);
+ if(radio&&!deny.test(text))return {...radio,text,normalized:text};
  if(deny.test(text))return {type:'unknown',text};
  // Use the existing parser so the same absolute parking actions and protection rules apply.
  const normalized=corrected(text);
@@ -64,14 +40,14 @@ export function matchVoice(input){
   if(/(?:주차|입차|출차|빈\s*자리|채움|비움|주차\s*(?:했어|됐어|완료)|차\s*(?:들어갔어|빠졌어|나갔어|뺐어))$/.test(normalized))c=parseVoice(normalized);
  }
  if(c.type==='parking'&&!zonePrefix.test(normalized))return {type:'unknown',text};
- if(c.type==='radio')return {type:'unknown',text}; // radio matching is handled above with full-utterance guard.
+ if(c.type==='radio')return {type:'unknown',text}; // Radio intent is evaluated above.
  return {...c,text,normalized,fuzzy:normalized!==text};
 }
 function signature(c){
  return JSON.stringify([c.type,c.type==='parking'?c.value:null,!!c.unblock,[...(c.ids||[])].sort()]);
 }
 function conf(v){return typeof v==='number'&&v>=0&&v<=1?v:null;}
-function domain(s){return zonePrefix.test(s)||/무전|무선|무젠|무진|송신|송출|채워|체워|칠\s*해|비워|주차|출차|빈\s*자리|명령|구역/.test(s);}
+function domain(s){return hasRadioCue(s)||zonePrefix.test(s)||/무전|무선|무젠|무진|송신|송출|채워|체워|칠\s*해|비워|주차|출차|빈\s*자리|명령|구역/.test(s);}
 
 // A valid alternate can rescue a distorted top transcript. Do not choose between
 // different valid bay numbers or opposite actions unless the leading confidence
@@ -82,8 +58,8 @@ export function selectVoice(input){
  if(!items.length)return {type:'unknown',text:''};
  const top=items[0];
  // Explicit negation or explicit out-of-range number cannot be "corrected" to a different instruction.
- if(deny.test(top.text)||top.type==='invalid'||(top.type!=='undo'&&/취소/.test(top.text)))return {type:top.type==='invalid'?'invalid':'unknown',text:top.text};
- const candidates=items.filter(x=>validTypes.has(x.type)&&!(x.confidence!==null&&x.confidence<.18));
+ if(deny.test(top.text)||top.type==='invalid'||(top.type==='unknown'&&radioVeto(top.text))||(top.type!=='undo'&&/취소/.test(top.text)))return {type:top.type==='invalid'?'invalid':'unknown',text:top.text};
+ const candidates=items.filter(x=>validTypes.has(x.type)&&(!(x.confidence!==null&&x.confidence<.18)||(x.index===0&&x.type==='radio'&&!x.fuzzy)));
  if(!candidates.length)return {type:'unknown',text:top.text};
  const chosen=candidates[0];
  const others=candidates.filter(x=>signature(x)!==signature(chosen));

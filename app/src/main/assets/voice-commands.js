@@ -1,4 +1,5 @@
-// Deterministic, conservative Korean command parser. No microphone or network access.
+// Deterministic Korean command parser. No microphone or network access.
+import {radioIntent} from './radio-intent.js';
 const limits={A:15,B:7,C:16,D:14,E:8,F:10};
 const words={일:1,이:2,삼:3,사:4,오:5,육:6,칠:7,팔:8,구:9,십:10,원:1,투:2,쓰리:3,포:4,파이브:5,식스:6,세븐:7,에이트:8,나인:9,한:1,두:2,세:3,네:4,다섯:5,여섯:6,일곱:7,여덟:8,아홉:9,열:10,하나:1,둘:2,셋:3,넷:4};
 const sino=['','일','이','삼','사','오','육','칠','팔','구'];
@@ -8,12 +9,11 @@ Object.assign(words,{열한:11,열하나:11,열두:12,열둘:12,열세:13,열셋
 const num='(?:[0-9]+|'+Object.keys(words).sort((a,b)=>b.length-a.length).join('|')+')';
 const nval=s=>/^\d+$/.test(s)?Number(s):words[s];
 const normalized=s=>String(s??'').normalize('NFKC').toLowerCase().replace(/에이|애이/g,'a').replace(/(?:비이|삐|비)(?=\s*(?:[0-9일이삼사오육칠팔구십열한두세네원투]|구역|존))/g,'b').replace(/(?:씨이|씨|시)(?=\s*(?:[0-9일이삼사오육칠팔구십열]|구역|존))/g,'c').replace(/(?:디이|띠|디)(?=\s*(?:[0-9일이삼사오육칠팔구십열]|구역|존))/g,'d').replace(/이이(?=\s*(?:[0-9일이삼사오육칠팔구십열]|구역|존))/g,'e').replace(/이(?=\s*(?:[0-9]|구역|존))/g,'e').replace(/에프|애프|에푸|애푸/g,'f').replace(/\s+/g,' ').trim();
-const radio=s=>/^(?:(?:주차\s*관리|nls|엔엘에스)\s*[,!]?\s*)?(?:(?:무전|무선)\s*(?:좀\s*)?(?:송신|송출|발신|시작|보내(?:\s*줘|\s*주세요|기)?|할게|하기|해(?:줘|주세요)?|통신(?:시작)?)|(?:무전기|무전)\s*(?:켜(?:줘|주세요)?|연결|열어(?:줘|주세요)?)|(?:송신|송출)\s*(?:시작|해줘|해주세요))(?:\s*(?:시작|해\s*줘|해\s*주세요|할게|할까요|합니다|할래|해주세요|해|줘|주세요|요|좀|부탁해))*[.!?\s]*$/i.test(s);
 export const normalizeFillAlias=input=>String(input??'').replace(/(?:색\s*)?칠\s*해/g,'채워').replace(/(?:색\s*)?칠\s*하기/g,'채우기');
 export function parseVoice(input){
  const original=normalizeFillAlias(input).trim();
  if(!original)return {type:'unknown'};
- if(radio(original))return {type:'radio'};
+ if(radioIntent(original))return {type:'radio'};
  if(/(?:취소|하지\s*마|하지\s*않|안\s*(?:채워|비워|해)|그만|중지|아니야|말고)/.test(original)){
   if(/^(?:방금\s*|마지막\s*)?(?:실행\s*)?(?:취소|되돌려|원상복구)(?:해\s*줘|해\s*주세요|줘|주세요)?[.!\s]*$/.test(original)||/^(?:방금|마지막)\s*(?:명령|변경|작업)(?:을|를)?\s*(?:취소|되돌려)/.test(original))return {type:'undo'};
   return {type:'unknown'};
