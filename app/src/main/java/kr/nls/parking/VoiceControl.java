@@ -9,7 +9,7 @@ import android.speech.*;
 import android.view.KeyEvent;
 import java.util.ArrayList;
 
-/** Foreground automatic speech standby, with optional one-shot gestures. */
+/** Foreground automatic speech standby, with independent direct-radio gestures. */
 final class VoiceControl implements SensorEventListener {
     final MainActivity a; final Handler h; final SensorManager sensors;
     final android.content.SharedPreferences prefs;
@@ -98,26 +98,21 @@ final class VoiceControl implements SensorEventListener {
             cueTimeout=done;h.postDelayed(done,2500);p.start();
         }catch(Exception ex){clearCue();a.beep(ToneGenerator.TONE_PROP_ACK,100);h.postDelayed(next,180);}
     }
-    // Dedicated button toggles persistent hands-free standby. Gestures still offer one-shot backup.
+    // Dedicated button toggles persistent hands-free standby. Gestures directly start or end a radio transmission.
     void toggleAuto(){
         if(a.voiceTransmission()){a.endTalk(true);return;}
         if(autoEnabled&&!permission()){permissionAsked=false;askPermission();return;}
         configureAuto(!autoEnabled);
     }
+    // Gestures start/stop the radio directly, independent of the speech standby.
     void activate(){
         if(!foreground||!RadioService.active||!RadioService.online||!sessionReady){a.message("앱을 열고 서버에 접속하세요");return;}
         if(a.voiceTransmission()){a.endTalk(true);return;}
-        if(autoEnabled){
-            if(!permission()){permissionAsked=false;askPermission();return;}
-            if(!commandActive()&&!dispatching){holdUntil=0;tick();}
-            return;
-        }
-        if(starting||listening){cancelCommand();a.message("음성 명령 취소");return;}
         if(!canListen()){a.message("무전 사용 중 · 잠시 후 다시 시도");return;}
         if(!permission()){permissionAsked=false;askPermission();return;}
-        if(!SpeechRecognizer.isRecognitionAvailable(a)&&!(Build.VERSION.SDK_INT>=31&&SpeechRecognizer.isOnDeviceRecognitionAvailable(a))){a.message("음성 인식 서비스 없음");return;}
-        int token=++serial;starting=true;standbyStatus="음성 명령 준비 중";
-        signal(()->{if(token==serial&&canListen()){starting=false;listen(token,false);}else cancelCommand();});
+        // The native radio acquires the floor after cancelling any active recognizer.
+        // For the direct gesture path, recording does not need a speech recognizer.
+        a.beginTalk(RadioService.deviceId,true,false);
     }
     // Recognition uses the platform service; re-arm only after each terminal callback.
     void listen(int token,boolean automatic){

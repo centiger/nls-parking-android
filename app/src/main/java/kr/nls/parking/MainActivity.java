@@ -21,7 +21,8 @@ public class MainActivity extends Activity {
  boolean voiceTransmission(){return voiceMode&&isTransmitting()&&!sending;}
  void voiceCommand(String text,boolean automatic,int token){if(w!=null)w.evaluateJavascript("window.nativeVoiceCommand("+org.json.JSONObject.quote(text)+","+automatic+","+token+")",null);}
  void beginTalk(String id){beginTalk(id,false);}
- void beginTalk(String id,boolean automatic){
+ void beginTalk(String id,boolean automatic){beginTalk(id,automatic,true);}
+ void beginTalk(String id,boolean automatic,boolean useKeywords){
   if(isTransmitting()||!voice.foreground||!RadioService.active||RadioService.receiving||!RadioService.online){if(automatic)message("무전 사용 중 · 잠시 후 다시 시도");return;}
   if(checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED){requestPermissions(new String[]{android.Manifest.permission.RECORD_AUDIO},3);return;}
   boolean fromRecognition=voice.commandActive()||voice.dispatching;voice.cancelCommand();voiceMode=automatic;held=true;acquiring=true;int g=++generation;String token=java.util.UUID.randomUUID().toString();lease=token;
@@ -33,7 +34,7 @@ public class MainActivity extends Activity {
     if(!held||g!=generation||!RadioService.active||!RadioService.online||!voice.foreground||RadioService.receiving){held=false;voiceMode=false;releaseFloor(token);return;}
     if(automatic){voicePreparing=true;message("무전 송신 준비 · 신호음 뒤 말씀하세요");voice.signal(()->{
       if(!held||g!=generation||!RadioService.active||!RadioService.online||!voice.foreground||RadioService.receiving){voicePreparing=false;held=false;voiceMode=false;releaseFloor(token);return;}
-      voicePreparing=false;voiceCapture=new VoiceCapture(MainActivity.this);message("음성 송신 · 종료어 또는 3초 무음");voiceCapture.start();handler.postDelayed(limit,20000);
+      voicePreparing=false;voiceCapture=new VoiceCapture(MainActivity.this,useKeywords);message(useKeywords?"음성 송신 · 종료어 또는 3초 무음":"제스처 송신 · 다시 제스처 또는 3초 무음");voiceCapture.start();handler.postDelayed(limit,20000);
     });return;}
     manualPreparing=true;Runnable recordManual=()->{if(g!=generation){releaseFloor(token);return;}manualPreparing=false;if(!held||!voice.foreground||!RadioService.active||!RadioService.online||RadioService.receiving){held=false;releaseFloor(token);return;}try{recording=File.createTempFile("nls_tx",".m4a",getCacheDir());recorder=new MediaRecorder();recorder.setAudioSource(MediaRecorder.AudioSource.MIC);recorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4);recorder.setAudioEncoder(MediaRecorder.AudioEncoder.AAC);recorder.setAudioChannels(1);recorder.setAudioSamplingRate(44100);recorder.setAudioEncodingBitRate(48000);recorder.setOutputFile(recording.getAbsolutePath());recorder.prepare();recorder.start();beep(android.media.ToneGenerator.TONE_PROP_ACK,100);message("녹음 중 · 떼면 전송");handler.postDelayed(limit,20000);}catch(Exception ex){endTalk(false);message("마이크 오류: "+ex.getMessage());}};if(fromRecognition)handler.postDelayed(recordManual,200);else recordManual.run();
    }},false);
@@ -67,6 +68,7 @@ public class MainActivity extends Activity {
  class Bridge { @JavascriptInterface public String sender(){return RadioService.sender;} @JavascriptInterface public void updates(){runOnUiThread(()->Updater.check(MainActivity.this,true));}@JavascriptInterface public void talkStart(String id){runOnUiThread(()->beginTalk(id));} @JavascriptInterface public void talkEnd(){runOnUiThread(()->endTalk(true));} @JavascriptInterface public void talkCancel(){runOnUiThread(()->endTalk(false));} @JavascriptInterface public boolean transmitting(){return isTransmitting();}
  @JavascriptInterface public boolean voiceTransmission(){return MainActivity.this.voiceTransmission();}
  @JavascriptInterface public boolean voiceListening(){return voice.commandActive();}
+ @JavascriptInterface public String installationId(){return DeviceIdentity.get(MainActivity.this);}
  @JavascriptInterface public boolean voiceAuto(){return voice.autoEnabled;}
  @JavascriptInterface public String voiceStatus(){return voice.standbyStatus;}
  @JavascriptInterface public void setVoiceAuto(boolean value){runOnUiThread(()->voice.configureAuto(value));}
@@ -80,5 +82,11 @@ public class MainActivity extends Activity {
  @JavascriptInterface public void voiceRadio(){runOnUiThread(()->beginTalk(RadioService.deviceId,true));}
  @JavascriptInterface public void voiceStop(){runOnUiThread(()->endTalk(true));}
  @JavascriptInterface public void feedback(){runOnUiThread(()->voice.feedback());}
- @JavascriptInterface public boolean online(){return RadioService.online;}@JavascriptInterface public boolean needsPassword(){return FirebaseAuth.getInstance().getCurrentUser()==null;} @JavascriptInterface public void connect(String password,String id,String name){runOnUiThread(()->{Runnable start=()->{try{FirebaseDatabase.getInstance().goOnline();Intent i=new Intent(MainActivity.this,RadioService.class).putExtra("id",id).putExtra("name",name);startForegroundService(i);reply(true);}catch(Exception e){reply(false);}};if(FirebaseAuth.getInstance().getCurrentUser()!=null)start.run();else FirebaseAuth.getInstance().signInWithEmailAndPassword("nls@nsl.com",password).addOnCompleteListener(t->{if(t.isSuccessful())start.run();else reply(false);});});} @JavascriptInterface public void stop(){runOnUiThread(()->{closing=true;voice.pause();endTalk(false);RadioService.shutdown();stopService(new Intent(MainActivity.this,RadioService.class));if(tone!=null){tone.release();tone=null;}if(w!=null){w.stopLoading();w.loadUrl("about:blank");}FirebaseDatabase.getInstance().goOffline();finishAndRemoveTask();});} @JavascriptInterface public boolean active(){return RadioService.active;} @JavascriptInterface public boolean receiving(){return RadioService.receiving;} }
+ @JavascriptInterface public boolean online(){return RadioService.online;}@JavascriptInterface public boolean needsPassword(){return FirebaseAuth.getInstance().getCurrentUser()==null;} @JavascriptInterface public void connect(String password,String id,String name){runOnUiThread(()->{Runnable start=()->{try{FirebaseDatabase.getInstance().goOnline();Intent i=new Intent(MainActivity.this,RadioService.class).putExtra("id",id).putExtra("name",name);startForegroundService(i);reply(true);}catch(Exception e){reply(false);}};if(FirebaseAuth.getInstance().getCurrentUser()!=null)start.run();else FirebaseAuth.getInstance().signInWithEmailAndPassword("nls@nsl.com",password).addOnCompleteListener(t->{if(t.isSuccessful())start.run();else reply(false);});});} @JavascriptInterface public void stop(){runOnUiThread(()->{if(closing)return;closing=true;voice.pause();endTalk(false);
+   com.google.android.gms.tasks.Task<Void> removed=RadioService.shutdown();
+   stopService(new Intent(MainActivity.this,RadioService.class));if(tone!=null){tone.release();tone=null;}
+   message("무전 종료 · 접속 기록 정리 중");
+   final Runnable done=()->{if(isFinishing()||isDestroyed())return;if(w!=null){w.stopLoading();w.loadUrl("about:blank");}FirebaseDatabase.getInstance().goOffline();finishAndRemoveTask();};
+   handler.postDelayed(done,1600);if(removed!=null)removed.addOnCompleteListener(t->{handler.removeCallbacks(done);done.run();});else{handler.removeCallbacks(done);done.run();}
+ });} @JavascriptInterface public boolean active(){return RadioService.active;} @JavascriptInterface public boolean receiving(){return RadioService.receiving;} }
 }

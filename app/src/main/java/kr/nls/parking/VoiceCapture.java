@@ -15,6 +15,7 @@ final class VoiceCapture {
     static final int RATE=16000, FRAME=640; // 20ms mono PCM16
     final MainActivity a;
     final Handler h;
+    final boolean useKeywords;
     volatile boolean running=true, send=true;
     volatile boolean pipeActive=false;
     volatile ArrayBlockingQueue<byte[]> frames=new ArrayBlockingQueue<>(32);
@@ -24,7 +25,7 @@ final class VoiceCapture {
     Runnable terminal, keywordRetry;
     volatile int keywordGeneration; int keywordRestarts; boolean keywordDefault, keywordUsingOnDevice;
     volatile boolean recognizedSpeech;
-    VoiceCapture(MainActivity a){this.a=a;h=a.handler;}
+    VoiceCapture(MainActivity a,boolean useKeywords){this.a=a;h=a.handler;this.useKeywords=useKeywords;}
 
     void start(){
         new Thread(this::capture,"nls-voice-capture").start();
@@ -115,7 +116,7 @@ final class VoiceCapture {
             if(min<=0)throw new IOException("녹음 설정 오류");
             mic=new AudioRecord(MediaRecorder.AudioSource.MIC,RATE,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT,Math.max(min*2,FRAME*8));
             if(mic.getState()!=AudioRecord.STATE_INITIALIZED)throw new IOException("마이크 초기화 실패");
-            if(running){mic.startRecording();if(Build.VERSION.SDK_INT>=33)h.post(()->{if(running)startKeywordRecognizer();});}
+            if(running){mic.startRecording();if(useKeywords&&Build.VERSION.SDK_INT>=33)h.post(()->{if(running)startKeywordRecognizer();});}
             byte[] buf=new byte[FRAME];
             while(running){
                 int n=mic.read(buf,0,buf.length);if(n<0)throw new IOException("마이크 읽기 실패");if(n==0)continue;
