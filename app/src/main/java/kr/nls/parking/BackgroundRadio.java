@@ -26,7 +26,10 @@ final class BackgroundRadio implements SensorEventListener, VoiceCapture.Host {
     private final SensorManager sensors;
     private final ShakeDetector shake=new ShakeDetector();
     private Sensor sensor;
-    private boolean registered,expired,disposed;
+    private boolean registered,expired,disposed,inBackground;
+    private long sensorEvents,lastSensorAt;
+    private volatile String diagnostic="아직 백그라운드 테스트 기록 없음";
+    private String lastAttempt="아직 송신 시도 없음";
     private PowerManager.WakeLock standbyWake,txWake;
     private MediaPlayer cue;
     private VoiceCapture capture;
@@ -47,43 +50,65 @@ final class BackgroundRadio implements SensorEventListener, VoiceCapture.Host {
     boolean busy(){return phase!=IDLE;}
     boolean stoppable(){return phase==ACQUIRING||phase==CUE||phase==RECORDING;}
     String status(){return status;}
+    String diagnostic(){return diagnostic;}
+    private void updateDiagnostic(){
+        diagnostic=String.format(Locale.US,"마이크 서비스: %s · 권한: %s · 서버: %s · 센서: %s · 백그라운드 신호 %,d회 · 최대 %.2fg / 움직임 %.2fg · 흔들림 %d회 · 두 번 인식 %d회 · %s",
+            service.micReady()?"준비":"미준비",
+            service.checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED?"허용":"미허용",
+            RadioService.online?"연결":"끊김",registered?"연결":"정지",sensorEvents,shake.maxRaw(),shake.maxMotion(),shake.peaks(),shake.gestures(),lastAttempt);
+    }
+    private void resetTest(){
+        sensorEvents=0;lastSensorAt=0;lastAttempt="아직 송신 시도 없음";shake.reset();updateDiagnostic();
+    }
+    private boolean isBackground(){return !RadioService.uiVisible()||!service.screenInteractive();}
+    private void setAttempt(String text){lastAttempt=text;updateDiagnostic();}
+
     boolean allowed(){return !disposed&&enabled()&&RadioService.active&&RadioService.online&&service.micReady()&&
         service.checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED;}
-    private boolean canBegin(){return allowed()&&!RadioService.uiVisible()&&!RadioService.receiving&&service.player==null&&!RadioService.localBusy();}
+    private boolean canBegin(){return allowed()&&!RadioService.receiving&&service.player==null&&!RadioService.localBusy();}
     private boolean canContinue(){return allowed()&&!RadioService.receiving&&service.player==null;}
 
-    /** Only promote to microphone FGS while the Activity is visible. */
+    /** Register the ordinary accelerometer while the Activity is still visible.
+     * Keep the same subscription during transition to the background. */
     void sync(boolean visible){
         if(disposed)return;
         if(!enabled()){
-            stopSensor();cancel();service.releaseMicrophoneType();message("백그라운드 흔들기 OFF");return;
+            stopSensor();cancel();service.releaseMicrophoneType();inBackground=false;message("백그라운드 흔들기 OFF");return;
         }
-        if(visible){
-            expired=false;stopSensor();
+        boolean nextBackground=!visible||!service.screenInteractive();
+        if(!nextBackground){
+            expired=false;
+            if(inBackground){updateDiagnostic();releaseStandbyWake();}
+            inBackground=false;
             if(service.checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED)service.prepareMicrophoneType();
-            if(!busy())message(service.micReady()?"백그라운드 흔들기 준비 완료":"마이크 권한 또는 서비스 시작 확인 필요");
+            if(service.micReady())registerSensor();
+            if(!busy())message(!service.micReady()?"마이크 권한 또는 서비스 시작 확인 필요":registered?"백그라운드 흔들기 준비 완료":"흔들기 센서를 시작하지 못했습니다");
             return;
         }
+        if(!inBackground){inBackground=true;resetTest();}
         if(!allowed()){stopSensor();if(busy())cancel();message(service.micReady()?"백그라운드 연결 대기":"앱을 열어 백그라운드 무전을 준비하세요");return;}
         if(expired){stopSensor();return;}
-        if(!registered){
-            if(sensors==null){message("흔들기 센서 없음");return;}
-            sensor=sensors.getDefaultSensor(Sensor.TYPE_ACCELEROMETER,true);
-            if(sensor==null)sensor=sensors.getDefaultSensor(Sensor.TYPE_ACCELEROMETER);
-            if(sensor==null){message("흔들기 센서 없음");return;}
-            shake.reset();
-            try{registered=sensors.registerListener(this,sensor,SensorManager.SENSOR_DELAY_GAME,h);}catch(Exception e){registered=false;}
-            if(!registered){message("흔들기 센서를 시작하지 못했습니다");return;}
-            // Wake-up sensors can deliver events with the screen off. On devices
-            // without one, explicitly keep CPU awake during opted-in duty time.
-            if(!sensor.isWakeUpSensor()){
-                standbyWake=lock("NLS:background-shake",STANDBY_LIMIT);
-                if(standbyWake==null){stopSensor();message("화면 꺼짐 상태의 흔들기 대기 시작 실패");return;}
-                h.postDelayed(expire,STANDBY_LIMIT);
-            }
+        if(!registerSensor()){message("흔들기 센서를 시작하지 못했습니다");return;}
+        if(standbyWake==null){
+            standbyWake=lock("NLS:background-shake",STANDBY_LIMIT);
+            if(standbyWake==null){stopSensor();message("화면 꺼짐 상태의 흔들기 대기 시작 실패");return;}
+            h.postDelayed(expire,STANDBY_LIMIT);
         }
         if(!busy())message("백그라운드 흔들기 대기 · 휴대폰 두 번 흔들기");
+        updateDiagnostic();
     }
+    private boolean registerSensor(){
+        if(registered)return true;
+        if(sensors==null)return false;
+        // Match the ordinary accelerometer used by the working foreground gesture.
+        sensor=sensors.getDefaultSensor(Sensor.TYPE_ACCELEROMETER);
+        if(sensor==null)sensor=sensors.getDefaultSensor(Sensor.TYPE_ACCELEROMETER,true);
+        if(sensor==null)return false;
+        try{registered=sensors.registerListener(this,sensor,SensorManager.SENSOR_DELAY_GAME,h);}catch(Exception e){registered=false;}
+        updateDiagnostic();
+        return registered;
+    }
+    private void releaseStandbyWake(){h.removeCallbacks(expire);unlock(standbyWake);standbyWake=null;}
     private PowerManager.WakeLock lock(String tag,long time){
         try{
             PowerManager pm=(PowerManager)service.getSystemService(Context.POWER_SERVICE);
@@ -95,19 +120,42 @@ final class BackgroundRadio implements SensorEventListener, VoiceCapture.Host {
     private static void unlock(PowerManager.WakeLock w){if(w!=null)try{if(w.isHeld())w.release();}catch(Exception ignored){}}
     private void stopSensor(){
         if(registered&&sensors!=null)sensors.unregisterListener(this);
-        registered=false;sensor=null;shake.reset();h.removeCallbacks(expire);unlock(standbyWake);standbyWake=null;
+        registered=false;sensor=null;releaseStandbyWake();updateDiagnostic();
     }
     @Override public void onSensorChanged(SensorEvent e){
-        if(!registered||RadioService.uiVisible()||!allowed())return;
-        float[] v=e.values;double g=Math.sqrt(v[0]*v[0]+v[1]*v[1]+v[2]*v[2])/SensorManager.GRAVITY_EARTH;
-        if(shake.sample(g,e.timestamp/1_000_000L)){
+        if(!registered||!enabled())return;
+        if(!isBackground())return;
+        if(!inBackground)sync(false);
+        if(!registered)return;
+        if(!allowed()){
+            sensorEvents++;long t=e.timestamp/1_000_000L;
+            if(t-lastSensorAt>=1000){lastSensorAt=t;setAttempt("센서 신호 수신 · 송신 권한/연결 확인 필요");}
+            return;
+        }
+        float[] v=e.values;double gravity=SensorManager.GRAVITY_EARTH;
+        sensorEvents++;
+        long now=e.timestamp/1_000_000L;
+        boolean detected=shake.sample(v[0]/gravity,v[1]/gravity,v[2]/gravity,now);
+        if(now-lastSensorAt>=1000){lastSensorAt=now;updateDiagnostic();}
+        if(detected){
+            setAttempt("두 번 흔들기 감지");
             if(stoppable()){finishByGesture();return;}
             if(phase==IDLE)begin();
         }
     }
+    void startFromNotification(){
+        if(!enabled()||disposed||!RadioService.active)return;
+        if(busy())return;
+        setAttempt("알림창 송신 시작");
+        begin();
+    }
     @Override public void onAccuracyChanged(Sensor s,int a){}
     private void begin(){
-        if(!canBegin()){message("무전 채널 사용 중 · 잠시 후 다시 흔드세요");return;}
+        if(!canBegin()){
+            String why=!allowed()?"마이크 서비스 또는 연결 확인":RadioService.localBusy()?"화면 송신 처리 중":"다른 무전 수신 중";
+            setAttempt("송신 시작 실패: "+why);message(why+" · 다시 시도");return;
+        }
+        service.quietForegroundAfterTx();
         txWake=lock("NLS:background-radio",TX_LOCK_LIMIT);
         if(txWake==null){message("백그라운드 송신 준비 실패");return;}
         phase=ACQUIRING;int g=++generation;String token=UUID.randomUUID().toString();lease=token;
@@ -228,5 +276,10 @@ final class BackgroundRadio implements SensorEventListener, VoiceCapture.Host {
         if(!disposed&&RadioService.active){service.quietForegroundAfterTx();service.drain();}
     }
     void shutdown(){disposed=true;stopSensor();cancel();}
-    @Override public void message(String text){status=text;if(!disposed)service.backgroundChanged();}
+    @Override public void message(String text){
+        status=text;
+        if(!text.startsWith("백그라운드 흔들기 대기")&&!text.equals("백그라운드 흔들기 준비 완료")&&!text.equals("백그라운드 흔들기 OFF")&&!text.equals("백그라운드 연결 대기"))lastAttempt=text;
+        updateDiagnostic();
+        if(!disposed)service.backgroundChanged();
+    }
 }

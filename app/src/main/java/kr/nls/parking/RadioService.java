@@ -18,6 +18,8 @@ public class RadioService extends Service {
  static boolean backgroundBusy(){RadioService s=instance;return s!=null&&s.background!=null&&s.background.busy();}
  static boolean backgroundStoppable(){RadioService s=instance;return s!=null&&s.background!=null&&s.background.stoppable();}
  static boolean finishBackground(){RadioService s=instance;if(s==null||s.background==null||!s.background.stoppable())return false;s.background.finishByGesture();return true;}
+ static String backgroundDiagnostic(){RadioService s=instance;return s!=null&&s.background!=null?s.background.diagnostic():"무전 연결 후 준비됩니다";}
+ boolean screenInteractive(){PowerManager pm=getSystemService(PowerManager.class);return pm==null||pm.isInteractive();}
  static String backgroundStatus(){RadioService s=instance;return s!=null&&s.background!=null?s.background.status():"무전 연결 후 준비됩니다";}
  boolean micReady(){return microphoneType;}
  private Notification notification(){
@@ -30,6 +32,9 @@ public class RadioService extends Service {
    if(background!=null&&background.stoppable()){
      PendingIntent finish=PendingIntent.getService(this,3,new Intent(this,RadioService.class).setAction("finish_background"),PendingIntent.FLAG_IMMUTABLE);
      b.addAction(android.R.drawable.ic_media_pause,"송신 마침",finish);
+   }else if(background!=null&&background.enabled()&&!background.busy()){
+     PendingIntent start=PendingIntent.getService(this,4,new Intent(this,RadioService.class).setAction("start_background"),PendingIntent.FLAG_IMMUTABLE);
+     b.addAction(android.R.drawable.ic_btn_speak_now,"무전 송신",start);
    }
    return b.build();
  }
@@ -58,7 +63,7 @@ public class RadioService extends Service {
  }
  public static volatile boolean active=false,receiving=false,online=false; public static volatile long serverOffset=0; public static volatile String deviceId,memberName="",sender=""; String id; PresenceTracker presence; int sessionEpoch; DatabaseReference root,clips,member,info,offsetRef; ChildEventListener listener; ValueEventListener conn,offsetListener; long offset=0,started; MediaPlayer player; File file; Handler h=new Handler(Looper.getMainLooper()); ArrayDeque<DataSnapshot> queue=new ArrayDeque<>();
  public IBinder onBind(Intent i){return null;} long clock(){return System.currentTimeMillis()+offset;}
- public int onStartCommand(Intent i,int flags,int startId){if(i!=null&&"finish_background".equals(i.getAction())){if(active)finishBackground();else stopSelf();return START_NOT_STICKY;}if(i==null||"stop".equals(i.getAction())){detach();stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();return START_NOT_STICKY;}String next=i.getStringExtra("id");if(next==null){stopSelf();return START_NOT_STICKY;} if(active&&next.equals(id)){refreshBackground();return START_NOT_STICKY;}detach();instance=this;id=next;deviceId=id;memberName=i.getStringExtra("name");if(memberName==null)memberName="";final int session=++sessionEpoch;
+ public int onStartCommand(Intent i,int flags,int startId){if(i!=null&&"start_background".equals(i.getAction())){if(active&&background!=null)background.startFromNotification();else stopSelf();return START_NOT_STICKY;}if(i!=null&&"finish_background".equals(i.getAction())){if(active)finishBackground();else stopSelf();return START_NOT_STICKY;}if(i==null||"stop".equals(i.getAction())){detach();stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();return START_NOT_STICKY;}String next=i.getStringExtra("id");if(next==null){stopSelf();return START_NOT_STICKY;} if(active&&next.equals(id)){refreshBackground();return START_NOT_STICKY;}detach();instance=this;id=next;deviceId=id;memberName=i.getStringExtra("name");if(memberName==null)memberName="";final int session=++sessionEpoch;
  NotificationManager nm=getSystemService(NotificationManager.class);nm.createNotificationChannel(new NotificationChannel("radio","NLS 무전 대기",NotificationManager.IMPORTANCE_LOW));startTypedForeground(false);active=true;
  FirebaseDatabase db=FirebaseDatabase.getInstance();root=db.getReference("radio24");clips=root.child("clips");background=new BackgroundRadio(this,root);member=root.child("members").child(id);info=db.getReference(".info/connected");offsetRef=db.getReference(".info/serverTimeOffset");started=clock();offsetListener=new ValueEventListener(){public void onDataChange(DataSnapshot s){Long v=s.getValue(Long.class);if(v!=null){offset=v;serverOffset=v;}}public void onCancelled(DatabaseError e){}};offsetRef.addValueEventListener(offsetListener);presence=new PresenceTracker(h,member,DeviceIdentity.get(this),memberName);final PresenceTracker tracker=presence;
  conn=new ValueEventListener(){public void onDataChange(DataSnapshot s){if(!active||session!=sessionEpoch)return;online=Boolean.TRUE.equals(s.getValue(Boolean.class));tracker.connection(online);refreshBackground();}public void onCancelled(DatabaseError e){if(session==sessionEpoch){online=false;tracker.connection(false);refreshBackground();}}};info.addValueEventListener(conn);
