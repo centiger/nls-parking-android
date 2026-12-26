@@ -81,6 +81,13 @@ public class MainActivity extends Activity implements VoiceCapture.Host {
  @JavascriptInterface public boolean voiceCanDispatch(int token){return voice.canDispatch(token);}
  @JavascriptInterface public void voiceHandled(int token){runOnUiThread(()->voice.handled(token));}
  @JavascriptInterface public boolean backgroundTransmitting(){return RadioService.backgroundBusy();}
+ @JavascriptInterface public boolean backgroundVoice(){return getSharedPreferences("nls_voice",MODE_PRIVATE).getBoolean("background_voice",false);}
+ @JavascriptInterface public String backgroundVoiceDiagnostic(){return RadioService.backgroundVoiceDiagnostic();}
+ @JavascriptInterface public void setBackgroundModes(boolean shake,boolean speech){runOnUiThread(()->{
+     getSharedPreferences("nls_voice",MODE_PRIVATE).edit().putBoolean("background_shake",shake).putBoolean("background_voice",speech).apply();
+     RadioService.refreshBackground();
+     if((shake||speech)&&checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED){voice.permissionAsked=false;voice.askPermission();}
+ });}
  @JavascriptInterface public boolean backgroundShake(){return getSharedPreferences("nls_voice",MODE_PRIVATE).getBoolean("background_shake",false);}
  @JavascriptInterface public String backgroundShakeDiagnostic(){return RadioService.backgroundDiagnostic();}
  @JavascriptInterface public String backgroundShakeStatus(){return RadioService.backgroundStatus();}

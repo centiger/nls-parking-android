@@ -120,7 +120,7 @@ final class VoiceCapture {
     void capture(){
         File result=null;String error=null;AudioRecord mic=null;
         ByteArrayOutputStream pcm=new ByteArrayOutputStream();
-        long start=SystemClock.elapsedRealtime(),lastVoice=start;boolean spoke=false;
+        long start=SystemClock.elapsedRealtime(),lastVoice=start,bgSilencedSince=0;boolean spoke=false;
         double noise=100;double[] levels=new double[50];int framesSeen=0;int voicedFrames=0,lastVoiceSize=0;
         try{
             int min=AudioRecord.getMinBufferSize(RATE,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT);
@@ -134,9 +134,12 @@ final class VoiceCapture {
                 long now=SystemClock.elapsedRealtime();pcm.write(buf,0,n);
                 // A phone call or another recorder may have priority over the
                 // background microphone. Report it instead of silently sending.
-                if(context instanceof RadioService&&Build.VERSION.SDK_INT>=29&&now-start>600){
+                if(context instanceof RadioService&&Build.VERSION.SDK_INT>=29&&now-start>600&&!pipeActive){
                     AudioRecordingConfiguration config=mic.getActiveRecordingConfiguration();
-                    if(config!=null&&config.isClientSilenced())throw new IOException("다른 앱이 마이크를 사용 중이거나 백그라운드 마이크가 차단되었습니다");
+                    if(config!=null&&config.isClientSilenced()){
+                        if(bgSilencedSince==0)bgSilencedSince=now;
+                        else if(now-bgSilencedSince>900)throw new IOException("다른 앱이 마이크를 사용 중이거나 백그라운드 마이크가 차단되었습니다");
+                    }else bgSilencedSince=0;
                 }
                 // If the device's recognition provider grabs the microphone instead of
                 // consuming the pipe, stop recognition; recording and silence timeout remain.

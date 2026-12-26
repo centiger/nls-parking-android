@@ -12,9 +12,9 @@ import com.google.firebase.database.*;
 import java.io.*;
 import java.util.*;
 
-/** Service-owned, opt-in background double-shake PTT. No microphone is
- * opened during standby. The same wire format and floor lease are used as
- * the existing foreground radio; Activity/WebView lifetime is irrelevant. */
+/** Service-owned, opt-in background radio PTT. Shake standby never opens
+ * the microphone; separately enabled voice standby uses the speech provider.
+ * The wire format and floor lease remain compatible with previous releases. */
 final class BackgroundRadio implements SensorEventListener, VoiceCapture.Host {
     private static final long STANDBY_LIMIT=4*60*60*1000L;
     private static final long TX_LOCK_LIMIT=50_000L;
@@ -24,6 +24,7 @@ final class BackgroundRadio implements SensorEventListener, VoiceCapture.Host {
     private final SharedPreferences prefs;
     private final Handler h=new Handler(Looper.getMainLooper());
     private final SensorManager sensors;
+    private final BackgroundVoice voiceStandby;
     private final ShakeDetector shake=new ShakeDetector();
     private Sensor sensor;
     private boolean registered,expired,disposed,inBackground;
@@ -33,20 +34,34 @@ final class BackgroundRadio implements SensorEventListener, VoiceCapture.Host {
     private PowerManager.WakeLock standbyWake,txWake;
     private MediaPlayer cue;
     private VoiceCapture capture;
+    private boolean useEndWords;
     private volatile int phase=IDLE,generation;
     private volatile String status="백그라운드 흔들기 OFF";
     private String lease;
     private Runnable acquireTimeout,cueTimeout,recordTimeout,sendTimeout;
-    private final Runnable expire=()->{
-        expired=true;stopSensor();message("흔들기 대기 시간 종료 · 앱을 열면 다시 준비됩니다");
-    };
+    private final Runnable expire=this::expireStandby;
+    private void expireStandby(){expired=true;voiceStandby.sync(false);stopSensor();message("백그라운드 대기 시간 종료 · 앱을 열면 다시 준비됩니다");}
 
     BackgroundRadio(RadioService service,DatabaseReference root){
         this.service=service;floor=root.child("floor");clips=root.child("clips");
         prefs=service.getSharedPreferences("nls_voice",Context.MODE_PRIVATE);
         sensors=(SensorManager)service.getSystemService(Context.SENSOR_SERVICE);
+        voiceStandby=new BackgroundVoice(service,this);
     }
-    boolean enabled(){return prefs.getBoolean("background_shake",false);}
+    boolean shakeEnabled(){return prefs.getBoolean("background_shake",false);}
+    boolean voiceEnabled(){return prefs.getBoolean("background_voice",false);}
+    boolean enabled(){return shakeEnabled()||voiceEnabled();}
+    boolean voiceStandbyAllowed(){return voiceEnabled()&&allowed()&&inBackground&&isBackground()&&!expired&&standbyWake!=null&&standbyWake.isHeld()&&!busy()&&!RadioService.receiving&&service.player==null&&!RadioService.localBusy();}
+    String voiceDiagnostic(){return voiceStandby.diagnostic();}
+    String notificationStatus(){
+        if(inBackground&&!busy()&&voiceEnabled()&&!expired&&allowed())
+            return voiceStandby.status()+(shakeEnabled()?" · 흔들기 가능":"");
+        return status;
+    }
+    void voiceStatusChanged(){if(!disposed)service.backgroundChanged();}
+    void beforeReceive(){voiceStandby.suspend(900);}
+    void afterReceive(){voiceStandby.suspend(650);}
+
     boolean busy(){return phase!=IDLE;}
     boolean stoppable(){return phase==ACQUIRING||phase==CUE||phase==RECORDING;}
     String status(){return status;}
@@ -68,33 +83,38 @@ final class BackgroundRadio implements SensorEventListener, VoiceCapture.Host {
     private boolean canBegin(){return allowed()&&!RadioService.receiving&&service.player==null&&!RadioService.localBusy();}
     private boolean canContinue(){return allowed()&&!RadioService.receiving&&service.player==null;}
 
-    /** Register the ordinary accelerometer while the Activity is still visible.
-     * Keep the same subscription during transition to the background. */
+    /** Keep the accelerometer subscription from the proven shake version. */
     void sync(boolean visible){
         if(disposed)return;
         if(!enabled()){
-            stopSensor();cancel();service.releaseMicrophoneType();inBackground=false;message("백그라운드 흔들기 OFF");return;
+            voiceStandby.sync(false);stopSensor();cancel();service.releaseMicrophoneType();inBackground=false;message("백그라운드 무전 옵션 OFF");return;
         }
         boolean nextBackground=!visible||!service.screenInteractive();
         if(!nextBackground){
+            voiceStandby.sync(false);
             expired=false;
             if(inBackground){updateDiagnostic();releaseStandbyWake();}
             inBackground=false;
             if(service.checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED)service.prepareMicrophoneType();
-            if(service.micReady())registerSensor();
-            if(!busy())message(!service.micReady()?"마이크 권한 또는 서비스 시작 확인 필요":registered?"백그라운드 흔들기 준비 완료":"흔들기 센서를 시작하지 못했습니다");
+            if(service.micReady()&&shakeEnabled())registerSensor();else if(!shakeEnabled())unregisterSensor();
+            if(!busy())message(!service.micReady()?"마이크 권한 또는 서비스 시작 확인 필요":shakeEnabled()&&!registered?"흔들기 센서를 시작하지 못했습니다":"백그라운드 무전 준비 완료");
             return;
         }
         if(!inBackground){inBackground=true;resetTest();}
-        if(!allowed()){stopSensor();if(busy())cancel();message(service.micReady()?"백그라운드 연결 대기":"앱을 열어 백그라운드 무전을 준비하세요");return;}
-        if(expired){stopSensor();return;}
-        if(!registerSensor()){message("흔들기 센서를 시작하지 못했습니다");return;}
+        if(!allowed()){
+            voiceStandby.sync(false);stopSensor();if(busy())cancel();message(service.micReady()?"백그라운드 연결 대기":"앱을 열어 백그라운드 무전을 준비하세요");return;
+        }
+        if(expired){voiceStandby.sync(false);stopSensor();return;}
+        if(shakeEnabled()){
+            if(!registerSensor()&&!voiceEnabled()){voiceStandby.sync(false);message("흔들기 센서를 시작하지 못했습니다");return;}
+        }else unregisterSensor();
         if(standbyWake==null){
-            standbyWake=lock("NLS:background-shake",STANDBY_LIMIT);
-            if(standbyWake==null){stopSensor();message("화면 꺼짐 상태의 흔들기 대기 시작 실패");return;}
+            standbyWake=lock("NLS:background-standby",STANDBY_LIMIT);
+            if(standbyWake==null){voiceStandby.sync(false);stopSensor();message("화면 꺼짐 상태의 무전 대기 시작 실패");return;}
             h.postDelayed(expire,STANDBY_LIMIT);
         }
-        if(!busy())message("백그라운드 흔들기 대기 · 휴대폰 두 번 흔들기");
+        if(!busy())message(shakeEnabled()?"백그라운드 흔들기 대기 · 휴대폰 두 번 흔들기":"백그라운드 음성 대기 준비");
+        voiceStandby.sync(voiceEnabled());
         updateDiagnostic();
     }
     private boolean registerSensor(){
@@ -118,12 +138,14 @@ final class BackgroundRadio implements SensorEventListener, VoiceCapture.Host {
         }catch(Exception e){return null;}
     }
     private static void unlock(PowerManager.WakeLock w){if(w!=null)try{if(w.isHeld())w.release();}catch(Exception ignored){}}
-    private void stopSensor(){
+    private void unregisterSensor(){
         if(registered&&sensors!=null)sensors.unregisterListener(this);
-        registered=false;sensor=null;releaseStandbyWake();updateDiagnostic();
+        registered=false;sensor=null;updateDiagnostic();
     }
+    private void stopSensor(){unregisterSensor();releaseStandbyWake();}
+
     @Override public void onSensorChanged(SensorEvent e){
-        if(!registered||!enabled())return;
+        if(!registered||!shakeEnabled())return;
         if(!isBackground())return;
         if(!inBackground)sync(false);
         if(!registered)return;
@@ -140,25 +162,29 @@ final class BackgroundRadio implements SensorEventListener, VoiceCapture.Host {
         if(detected){
             setAttempt("두 번 흔들기 감지");
             if(stoppable()){finishByGesture();return;}
-            if(phase==IDLE)begin();
+            if(phase==IDLE)begin(false);
         }
     }
     void startFromNotification(){
         if(!enabled()||disposed||!RadioService.active)return;
         if(busy())return;
         setAttempt("알림창 송신 시작");
-        begin();
+        begin(false);
+    }
+    void startFromVoice(){
+        if(!voiceEnabled()||!isBackground()||busy())return;
+        setAttempt("음성명령으로 송신 시작");begin(true);
     }
     @Override public void onAccuracyChanged(Sensor s,int a){}
-    private void begin(){
+    private void begin(boolean endWords){
         if(!canBegin()){
             String why=!allowed()?"마이크 서비스 또는 연결 확인":RadioService.localBusy()?"화면 송신 처리 중":"다른 무전 수신 중";
             setAttempt("송신 시작 실패: "+why);message(why+" · 다시 시도");return;
         }
-        service.quietForegroundAfterTx();
+        voiceStandby.suspend(900);service.quietForegroundAfterTx();
         txWake=lock("NLS:background-radio",TX_LOCK_LIMIT);
         if(txWake==null){message("백그라운드 송신 준비 실패");return;}
-        phase=ACQUIRING;int g=++generation;String token=UUID.randomUUID().toString();lease=token;
+        phase=ACQUIRING;useEndWords=endWords;int g=++generation;String token=UUID.randomUUID().toString();lease=token;
         final String id=service.id,name=RadioService.memberName;
         message("백그라운드 무전 채널 연결 중");
         acquireTimeout=()->{if(g==generation&&phase==ACQUIRING){cancel();message("무전 채널 연결 시간 초과");}};
@@ -206,7 +232,7 @@ final class BackgroundRadio implements SensorEventListener, VoiceCapture.Host {
         if(g!=generation||phase!=CUE)return;
         if(!canContinue()){cancel();message("송신 중지 · 연결 또는 마이크 확인");return;}
         phase=RECORDING;
-        capture=new VoiceCapture(service,h,this,false);message("백그라운드 송신 중 · 두 번 흔들기 또는 3초 무음으로 종료");capture.start();
+        capture=new VoiceCapture(service,h,this,useEndWords);message(useEndWords?"백그라운드 음성 송신 중 · 종료어 또는 3초 무음":"백그라운드 송신 중 · 두 번 흔들기 또는 3초 무음으로 종료");capture.start();
         recordTimeout=()->{if(g==generation&&phase==RECORDING)finishByGesture();};
         h.postDelayed(recordTimeout,20000);
     }
@@ -273,12 +299,12 @@ final class BackgroundRadio implements SensorEventListener, VoiceCapture.Host {
         if(c!=null){c.finish(false);c.closeRecognition();}
         String token=lease;lease=null;phase=IDLE;releaseFloor(token);
         unlock(txWake);txWake=null;
-        if(!disposed&&RadioService.active){service.quietForegroundAfterTx();service.drain();}
+        if(!disposed&&RadioService.active){voiceStandby.suspend(850);service.quietForegroundAfterTx();service.drain();}
     }
-    void shutdown(){disposed=true;stopSensor();cancel();}
+    void shutdown(){disposed=true;voiceStandby.shutdown();stopSensor();cancel();}
     @Override public void message(String text){
         status=text;
-        if(!text.startsWith("백그라운드 흔들기 대기")&&!text.equals("백그라운드 흔들기 준비 완료")&&!text.equals("백그라운드 흔들기 OFF")&&!text.equals("백그라운드 연결 대기"))lastAttempt=text;
+        if(!text.startsWith("백그라운드 흔들기 대기")&&!text.equals("백그라운드 흔들기 준비 완료")&&!text.equals("백그라운드 무전 준비 완료")&&!text.equals("백그라운드 음성 대기 준비")&&!text.equals("백그라운드 흔들기 OFF")&&!text.equals("백그라운드 연결 대기"))lastAttempt=text;
         updateDiagnostic();
         if(!disposed)service.backgroundChanged();
     }
