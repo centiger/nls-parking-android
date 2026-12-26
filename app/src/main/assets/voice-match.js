@@ -2,10 +2,11 @@
 // command words may be repaired; never map one valid parking number to another.
 import {parsePassiveVoice,parseVoice,normalizeFillAlias} from './voice-commands.js';
 import {radioIntent,radioVeto,hasRadioCue} from './radio-intent.js';
+import {hasZoneReference} from './parking-targets.js';
 
 const validTypes=new Set(['radio','parking','query','undo']);
 const deny=/(?:(?:주지|채우지|비우지)\s*(?:마|말|않)|하지\s*마|하지\s*말|하지\s*않|하지\s*못|안\s*(?:채워|비워|(?:색\s*)?칠\s*해|해|할|하겠)|취소해라|아니야|말고|아니\s+(?:채워|비워|(?:색\s*)?칠\s*해)|그만|중지)/;
-const zonePrefix=/^(?:(?:자|저기|주차\s*관리|엔엘에스|nls)\s*[,!]?\s*)?(?:[a-f](?=\s*(?:\d|구역|존|전체|모두|[일이삼사오육칠팔구십열]))|(?:에이|애이|비이|비|삐|씨이|씨|시|디이|디|띠|이이|이|에프|애프|에푸|애푸)(?=\s*(?:\d|구역|존|[일이삼사오육칠팔구십열한두세네원투]))|울타리|펜스|측면\s*도로|후문|농구장|농구\s*장|테니스\s*코트|체육관\s*(?:왼쪽|오른쪽|좌측|우측))/i;
+const zonePrefix={test:hasZoneReference};
 
 function trim(s){
  return String(s??'').normalize('NFKC').replace(/[「」“”‘’]/g,'').replace(/\s+/g,' ').trim().replace(/[,.!?·。]+$/,'').trim();
@@ -62,6 +63,8 @@ export function selectVoice(input){
  const candidates=items.filter(x=>validTypes.has(x.type)&&(!(x.confidence!==null&&x.confidence<.18)||(x.index===0&&x.type==='radio'&&!x.fuzzy)));
  if(!candidates.length)return {type:'unknown',text:top.text};
  const chosen=candidates[0];
+ // A truncated alternate must not turn an explicit clear/block instruction into an implicit fill.
+ if(chosen.implicit&&((top.type==='unknown'&&/비워|비우|비어|출차|빈\s*자리|남았|몇\s*(?:자리|대|칸)|사용\s*불가|차단|해제/.test(top.text))||items.some(x=>x.type==='parking'&&!x.implicit&&x.value!==1&&x.ids?.some(id=>chosen.ids.includes(id)))))return {type:'ambiguous',text:top.text};
  const others=candidates.filter(x=>signature(x)!==signature(chosen));
  const supporters=candidates.filter(x=>signature(x)===signature(chosen)).length;
  if(chosen.index>0){

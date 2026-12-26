@@ -20,7 +20,7 @@ export function radioVeto(input){
  if(!hasRadioCue(s))return false;
  // A clear negative or an explicit information request must not be rescued by
  // an alternate recognition candidate containing only "무전기".
- return stop.test(s)||info.test(s)||/(?:이상(?:입니다)?|완료|끝|롸저|로저|로져|오버)$/.test(s)||(parkingAction.test(s)&&(bay.test(s)||/(?:주차완료|주차해|출차|빈자리|채워|칠해|비워)/.test(s)))||
+ return stop.test(s)||info.test(s)||/(?:이상(?:입니다)?|완료(?:입니다|했습니다|합니다|하겠습니다|됐습니다|되었습니다|했어요|해요)?|끝(?:입니다|낼게요|낼게|냅니다|났습니다|났어요)?|마칩니다|마치겠습니다|마칠게요|마칠게|마무리합니다|롸저|로저|로져|오버)$/.test(s)||(parkingAction.test(s)&&(bay.test(s)||/(?:주차완료|주차해|출차|빈자리|채워|칠해|비워)/.test(s)))||
   /(?:^|무전기?|무선기?)(?:수신대기|수신확인|수신만)/.test(s);
 }
 export function radioIntent(input){
