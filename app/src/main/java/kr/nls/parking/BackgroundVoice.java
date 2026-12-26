@@ -6,7 +6,7 @@ import android.speech.*;
 import java.util.*;
 
 /** Opt-in background radio-call standby. Uses the device's speech provider
- * in short re-armed sessions; no parking commands are dispatched here. */
+ * in short re-armed sessions; parking and radio commands share a single recognizer. */
 final class BackgroundVoice {
     private final RadioService service;
     private final BackgroundRadio owner;
@@ -18,7 +18,7 @@ final class BackgroundVoice {
     private long holdUntil;
     private Runnable timeout,partialStop;
     private volatile String state="백그라운드 음성 대기 OFF";
-    private volatile String last="아직 음성 송신 명령 없음";
+    private volatile String last="아직 백그라운드 음성 명령 없음";
     private final Runnable ticker=new Runnable(){public void run(){if(active){tick();h.postDelayed(this,220);}}};
 
     BackgroundVoice(RadioService service, BackgroundRadio owner){
@@ -31,10 +31,11 @@ final class BackgroundVoice {
         if(!text.equals(state)){state=text;owner.voiceStatusChanged();}
     }
     private void detail(String text){last=text;owner.voiceStatusChanged();}
+    void parkingResult(String text){detail(text);}
     void sync(boolean shouldRun){
         if(!shouldRun){
             active=false;wasEligible=false;h.removeCallbacks(ticker);cancel();
-            status(owner.voiceEnabled()?"백그라운드 음성 대기 준비":"백그라운드 음성 대기 OFF");
+            status(owner.speechEnabled()?"백그라운드 음성 대기 준비":"백그라운드 음성 대기 OFF");
             return;
         }
         if(!active){
@@ -81,10 +82,18 @@ final class BackgroundVoice {
                 public void onResults(Bundle b){
                     if(!current())return;
                     ArrayList<String> results=b==null?null:b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
-                    String selected=BackgroundRadioWords.select(results);
+                    String top=results==null||results.isEmpty()?"":results.get(0);
+                    boolean parkingCue=BackgroundParkingWords.likely(top);
+                    BackgroundParkingWords.Command command=owner.parkingEnabled()?BackgroundParkingWords.select(results,b==null?null:b.getFloatArray(SpeechRecognizer.CONFIDENCE_SCORES)):null;
+                    String selected=owner.voiceEnabled()&&!parkingCue&&command==null?BackgroundRadioWords.select(results):null;
                     boolean dispatch=eligible();cancel();failures=0;
                     holdUntil=SystemClock.elapsedRealtime()+250;
-                    if(dispatch&&selected!=null){
+                    if(dispatch&&command!=null){
+                        detail("인식: "+top+" · 주차 반영 요청");
+                        owner.applyParking(command);
+                    }else if(dispatch&&parkingCue&&owner.parkingEnabled()){
+                        detail("주차 명령 미실행 · 구역/번호/동작 확인: "+top);
+                    }else if(dispatch&&selected!=null){
                         detail("인식: "+selected+" · 송신 시작 요청");
                         owner.startFromVoice();
                     }else if(dispatch&&results!=null&&!results.isEmpty()&&BackgroundRadioWords.likely(results.get(0))){
@@ -97,7 +106,7 @@ final class BackgroundVoice {
                     // Only stop recognition early for a complete explicit call.
                     // A partial transcript can never itself authorize recording.
                     ArrayList<String> results=b==null?null:b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
-                    if(results!=null&&!results.isEmpty()&&BackgroundRadioWords.explicit(results.get(0))){
+                    if(owner.voiceEnabled()&&results!=null&&!results.isEmpty()&&BackgroundRadioWords.explicit(results.get(0))){
                         partialStop=()->{if(current()&&eligible()&&sr!=null)try{sr.stopListening();}catch(Exception ignored){}};
                         h.postDelayed(partialStop,650);
                     }
@@ -110,7 +119,11 @@ final class BackgroundVoice {
                 .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS,7)
                 .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS,true)
                 .putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE,local);
-            if(Build.VERSION.SDK_INT>=33)intent.putStringArrayListExtra(RecognizerIntent.EXTRA_BIASING_STRINGS,BackgroundRadioWords.hints());
+            if(Build.VERSION.SDK_INT>=33){
+                ArrayList<String> hints=owner.voiceEnabled()?BackgroundRadioWords.hints():new ArrayList<>();
+                if(owner.parkingEnabled())hints.addAll(BackgroundParkingWords.hints());
+                intent.putStringArrayListExtra(RecognizerIntent.EXTRA_BIASING_STRINGS,hints);
+            }
             sr.startListening(intent);
             timeout=()->{if(listening&&token==generation){cancel();holdUntil=SystemClock.elapsedRealtime()+350;}};
             h.postDelayed(timeout,30000);

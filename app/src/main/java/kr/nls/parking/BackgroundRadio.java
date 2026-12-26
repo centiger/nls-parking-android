@@ -20,8 +20,13 @@ final class BackgroundRadio implements SensorEventListener, VoiceCapture.Host {
     private static final long TX_LOCK_LIMIT=50_000L;
     private static final int IDLE=0,ACQUIRING=1,CUE=2,RECORDING=3,ENCODING=4,SENDING=5;
     private final RadioService service;
-    private final DatabaseReference floor,clips;
+    private final DatabaseReference floor,clips,parking;
     private final SharedPreferences prefs;
+    private volatile boolean parkingBusy;
+    private volatile int parkingGeneration;
+    private Runnable parkingTimeout;
+    private String parkingStatus="";
+    private long parkingStatusUntil;
     private final Handler h=new Handler(Looper.getMainLooper());
     private final SensorManager sensors;
     private final BackgroundVoice voiceStandby;
@@ -43,19 +48,24 @@ final class BackgroundRadio implements SensorEventListener, VoiceCapture.Host {
     private void expireStandby(){expired=true;voiceStandby.sync(false);stopSensor();message("백그라운드 대기 시간 종료 · 앱을 열면 다시 준비됩니다");}
 
     BackgroundRadio(RadioService service,DatabaseReference root){
-        this.service=service;floor=root.child("floor");clips=root.child("clips");
+        this.service=service;floor=root.child("floor");clips=root.child("clips");parking=FirebaseDatabase.getInstance().getReference("parking");
         prefs=service.getSharedPreferences("nls_voice",Context.MODE_PRIVATE);
         sensors=(SensorManager)service.getSystemService(Context.SENSOR_SERVICE);
         voiceStandby=new BackgroundVoice(service,this);
     }
     boolean shakeEnabled(){return prefs.getBoolean("background_shake",false);}
     boolean voiceEnabled(){return prefs.getBoolean("background_voice",false);}
-    boolean enabled(){return shakeEnabled()||voiceEnabled();}
-    boolean voiceStandbyAllowed(){return voiceEnabled()&&allowed()&&inBackground&&isBackground()&&!expired&&standbyWake!=null&&standbyWake.isHeld()&&!busy()&&!RadioService.receiving&&service.player==null&&!RadioService.localBusy();}
+    boolean parkingEnabled(){return prefs.getBoolean("background_parking",false);}
+    boolean speechEnabled(){return voiceEnabled()||parkingEnabled();}
+    boolean enabled(){return shakeEnabled()||speechEnabled();}
+    boolean voiceStandbyAllowed(){return speechEnabled()&&!parkingBusy&&allowed()&&inBackground&&isBackground()&&!expired&&standbyWake!=null&&standbyWake.isHeld()&&!busy()&&!RadioService.receiving&&service.player==null&&!RadioService.localBusy();}
     String voiceDiagnostic(){return voiceStandby.diagnostic();}
     String notificationStatus(){
-        if(inBackground&&!busy()&&voiceEnabled()&&!expired&&allowed())
-            return voiceStandby.status()+(shakeEnabled()?" · 흔들기 가능":"");
+        if(inBackground&&!busy()&&speechEnabled()&&!expired&&allowed()){
+            if(parkingBusy)return "주차 명령 서버 반영 중";
+            if(SystemClock.elapsedRealtime()<parkingStatusUntil)return parkingStatus;
+            return voiceStandby.status()+(parkingEnabled()?" · 주차":"")+(voiceEnabled()?" · 무전":"")+(shakeEnabled()?" · 흔들기":"");
+        }
         return status;
     }
     void voiceStatusChanged(){if(!disposed)service.backgroundChanged();}
@@ -86,6 +96,7 @@ final class BackgroundRadio implements SensorEventListener, VoiceCapture.Host {
     /** Keep the accelerometer subscription from the proven shake version. */
     void sync(boolean visible){
         if(disposed)return;
+        if(!parkingEnabled()&&parkingBusy)cancelParking();
         if(!enabled()){
             voiceStandby.sync(false);stopSensor();cancel();service.releaseMicrophoneType();inBackground=false;message("백그라운드 무전 옵션 OFF");return;
         }
@@ -106,7 +117,7 @@ final class BackgroundRadio implements SensorEventListener, VoiceCapture.Host {
         }
         if(expired){voiceStandby.sync(false);stopSensor();return;}
         if(shakeEnabled()){
-            if(!registerSensor()&&!voiceEnabled()){voiceStandby.sync(false);message("흔들기 센서를 시작하지 못했습니다");return;}
+            if(!registerSensor()&&!speechEnabled()){voiceStandby.sync(false);message("흔들기 센서를 시작하지 못했습니다");return;}
         }else unregisterSensor();
         if(standbyWake==null){
             standbyWake=lock("NLS:background-standby",STANDBY_LIMIT);
@@ -114,7 +125,7 @@ final class BackgroundRadio implements SensorEventListener, VoiceCapture.Host {
             h.postDelayed(expire,STANDBY_LIMIT);
         }
         if(!busy())message(shakeEnabled()?"백그라운드 흔들기 대기 · 휴대폰 두 번 흔들기":"백그라운드 음성 대기 준비");
-        voiceStandby.sync(voiceEnabled());
+        voiceStandby.sync(speechEnabled());
         updateDiagnostic();
     }
     private boolean registerSensor(){
@@ -175,6 +186,67 @@ final class BackgroundRadio implements SensorEventListener, VoiceCapture.Host {
         if(!voiceEnabled()||!isBackground()||busy())return;
         setAttempt("음성명령으로 송신 시작");begin(true);
     }
+    /** Native parking update: works without a running WebView, preserves blocked bays,
+     * and acknowledges only a committed Firebase transaction. */
+    void applyParking(BackgroundParkingWords.Command command){
+        if(command==null||!parkingEnabled()||!voiceStandbyAllowed())return;
+        parkingBusy=true;
+        final int g=++parkingGeneration;
+        final int[] counts=new int[2];
+        voiceStandby.suspend(700);
+        parkingStatus="주차 명령 서버 반영 중";parkingStatusUntil=SystemClock.elapsedRealtime()+8000;
+        service.backgroundChanged();
+        parkingTimeout=()->{
+            if(g!=parkingGeneration||!parkingBusy)return;
+            cancelParking();
+            parkingFeedback("주차 반영 응답 지연 · 실제 상태 확인",false);
+        };
+        h.postDelayed(parkingTimeout,8000);
+        try{
+            parking.runTransaction(new Transaction.Handler(){
+                @Override public Transaction.Result doTransaction(MutableData d){
+                    if(g!=parkingGeneration||!parkingBusy||!parkingEnabled()||!RadioService.active||!RadioService.online)return Transaction.abort();
+                    int changed=0,skipped=0;
+                    for(String id:command.ids){
+                        MutableData slot=d.child(id);Object raw=slot.getValue();
+                        if(raw!=null&&!(raw instanceof Number))return Transaction.abort();
+                        int old=raw==null?0:((Number)raw).intValue();
+                        if(old==2){skipped++;continue;}
+                        if(old!=0&&old!=1)return Transaction.abort();
+                        if(old!=command.value){slot.setValue(command.value);changed++;}
+                    }
+                    counts[0]=changed;counts[1]=skipped;
+                    return Transaction.success(d);
+                }
+                @Override public void onComplete(DatabaseError e,boolean committed,DataSnapshot result){
+                    if(g!=parkingGeneration||!parkingBusy)return;
+                    cancelParking();
+                    if(e!=null||!committed){parkingFeedback("주차 반영 실패 · 연결 또는 상태 확인",false);return;}
+                    String resultText=command.zone+"구역 "+(command.ids.size()-counts[1])+"면 "+(command.value==1?"주차 완료":"빈자리 처리")
+                        +" · 변경 "+counts[0]+"면"+(counts[1]>0?" · 사용불가 "+counts[1]+"면 유지":"");
+                    parkingFeedback(resultText,true);
+                }
+            },false);
+        }catch(Exception e){cancelParking();parkingFeedback("주차 반영 실패 · 연결 확인",false);}
+    }
+    private void cancelParking(){
+        ++parkingGeneration;parkingBusy=false;
+        if(parkingTimeout!=null){h.removeCallbacks(parkingTimeout);parkingTimeout=null;}
+    }
+    private void parkingFeedback(String text,boolean ok){
+        if(disposed||!RadioService.active||!parkingEnabled())return;
+        parkingStatus=text;parkingStatusUntil=SystemClock.elapsedRealtime()+8000;
+        voiceStandby.parkingResult(text);voiceStandby.suspend(850);
+        try{
+            Vibrator v=(Vibrator)service.getSystemService(Context.VIBRATOR_SERVICE);
+            if(v!=null&&v.hasVibrator())v.vibrate(ok?VibrationEffect.createOneShot(180,VibrationEffect.DEFAULT_AMPLITUDE):VibrationEffect.createWaveform(new long[]{0,120,100,120},-1));
+        }catch(Exception ignored){}
+        if(!busy()&&!RadioService.receiving&&service.player==null&&!RadioService.localBusy())
+            service.signal(ok?ToneGenerator.TONE_PROP_ACK:ToneGenerator.TONE_PROP_NACK,ok?180:420);
+        service.backgroundChanged();
+        h.postDelayed(()->{if(!disposed)service.backgroundChanged();},8100);
+    }
+
     @Override public void onAccuracyChanged(Sensor s,int a){}
     private void begin(boolean endWords){
         if(!canBegin()){
@@ -301,7 +373,7 @@ final class BackgroundRadio implements SensorEventListener, VoiceCapture.Host {
         unlock(txWake);txWake=null;
         if(!disposed&&RadioService.active){voiceStandby.suspend(850);service.quietForegroundAfterTx();service.drain();}
     }
-    void shutdown(){disposed=true;voiceStandby.shutdown();stopSensor();cancel();}
+    void shutdown(){disposed=true;cancelParking();voiceStandby.shutdown();stopSensor();cancel();}
     @Override public void message(String text){
         status=text;
         if(!text.startsWith("백그라운드 흔들기 대기")&&!text.equals("백그라운드 흔들기 준비 완료")&&!text.equals("백그라운드 무전 준비 완료")&&!text.equals("백그라운드 음성 대기 준비")&&!text.equals("백그라운드 흔들기 OFF")&&!text.equals("백그라운드 연결 대기"))lastAttempt=text;
