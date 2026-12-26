@@ -24,7 +24,7 @@ final class VoiceCapture {
     volatile ParcelFileDescriptor writePipe;
     Runnable terminal, keywordRetry;
     volatile int keywordGeneration; int keywordRestarts; boolean keywordDefault, keywordUsingOnDevice;
-    volatile boolean recognizedSpeech;
+    volatile boolean recognizedSpeech, keywordEnded;
     VoiceCapture(MainActivity a,boolean useKeywords){this.a=a;h=a.handler;this.useKeywords=useKeywords;}
 
     void start(){
@@ -43,21 +43,22 @@ final class VoiceCapture {
         if(readPipe!=null){try{readPipe.close();}catch(Exception ignored){}readPipe=null;}
         ParcelFileDescriptor p=writePipe;writePipe=null;if(p!=null){try{p.close();}catch(Exception ignored){}}
     }
-    // Only a trailing, distinct expression is treated as end-of-transmission.
-    static boolean endWord(String s){
-        if(s==null)return false;
-        if(s.trim().matches("(?s).*(?:[0-9]+|몇|한|두|세|네|다섯|여섯|일곱|여덟|아홉|열)\\s*(?:대|개|칸|면|명)?\\s+이상[\\s,.!?·]*"))return false;
-        return s.trim().matches("(?s).*(?:^|[\\s,.!?·])(?:이상(?:입니다)?|완료|끝|롸저|롸져|라저|로저|라져|로져|[Rr][Oo][Gg][Ee][Rr]|오버|송신\\s*완료|송출\\s*완료|무전\\s*종료)[\\s,.!?·]*");
+    // Match a terminal expression regardless of spacing or punctuation.
+    static boolean endWord(String s){return RadioEndWords.isEndWord(s);}
+    void finishFromKeyword(){
+        if(!running)return;
+        keywordEnded=true;
+        a.finishVoice(this,true);
     }
     void result(Bundle b,boolean stable){
         if(!running||b==null)return;
         ArrayList<String> r=b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
-        String best=r==null||r.isEmpty()?"":r.get(0);
+        String best=r==null||r.isEmpty()||r.get(0)==null?"":r.get(0);
         if(!best.trim().isEmpty())recognizedSpeech=true;
         if(terminal!=null){h.removeCallbacks(terminal);terminal=null;}
         if(endWord(best)){
-            if(stable){a.finishVoice(this,true);}
-            else{terminal=()->{if(running)a.finishVoice(this,true);};h.postDelayed(terminal,550);}
+            if(stable){finishFromKeyword();}
+            else{terminal=()->{if(running)finishFromKeyword();};h.postDelayed(terminal,650);}
         }
     }
     void rearmKeyword(boolean fallback){
@@ -143,7 +144,7 @@ final class VoiceCapture {
         if(send&&(spoke||recognizedSpeech)&&pcm.size()>=RATE/5*2){
             try{
                 byte[] all=pcm.toByteArray();
-                int trim=recognizedSpeech&&lastVoiceSize<RATE/5*2?all.length:Math.min(all.length,lastVoiceSize+RATE*2/3);
+                int trim=keywordEnded||(recognizedSpeech&&lastVoiceSize<RATE/5*2)?all.length:Math.min(all.length,lastVoiceSize+RATE*2/3);
                 result=encode(Arrays.copyOf(all,trim-(trim%2)));
             }catch(Exception e){error="음성 변환 실패: "+e.getMessage();if(result!=null)result.delete();result=null;}
         }
