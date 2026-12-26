@@ -114,7 +114,7 @@ header h1{flex:1;min-width:0}
   </section>
   <section class="guideSection">
    <h3>제스처 및 음성 대기 설정</h3>
-   <p>‘음성·제스처 설정’에서 자동 음성 대기, 음성 인식 방식, 직접 무전 방법을 선택할 수 있습니다. 정확도 우선은 기본 인식 서비스의 인터넷 이용을 허용합니다. 기기 내 인식 우선은 지원 기기에서 사용하며 오류 시 기본 서비스로 전환할 수 있습니다.</p>
+   <p>‘음성·제스처 설정’에서 자동 음성 대기, 음성 인식 방식, 직접 무전 방법을 선택할 수 있습니다. 주차 명령이 실패하면 하단의 인식 문장 또는 설정의 ‘최근 주차 음성 인식’을 확인하세요. 정확도 우선은 기본 인식 서비스의 인터넷 이용을 허용합니다. 기기 내 인식 우선은 지원 기기에서 사용하며 오류 시 기본 서비스로 전환할 수 있습니다.</p>
    <ul><li>볼륨 올리기 빠르게 두 번</li><li>볼륨 내리기 빠르게 두 번</li><li>휴대폰 두 번 흔들기</li><li>직접 무전 제스처 사용 안 함</li></ul>
    <p>자동 음성 대기가 ON이어도 제스처를 바로 사용할 수 있습니다. 선택한 제스처를 실행하면 음성인식 없이 무전 송신을 시작합니다. 같은 제스처를 다시 실행하거나 약 3초 동안 말을 멈추면 전송합니다. 전송 후 기존 음성 대기 설정으로 자동 복귀합니다.</p>
   </section>
@@ -127,11 +127,11 @@ header h1{flex:1;min-width:0}
    <ul><li>실시간 공유 연결과 음성 대기 ON 상태를 확인하세요.</li><li>앱을 화면에 열어 두고 마이크 권한 및 휴대폰의 한국어 음성 인식 서비스 설정을 확인하세요.</li><li>수신 중에는 잠시 기다리고, 인식 재연결 중이면 다시 말씀하세요. 종료어 인식은 Android 13 이상에서도 기기별 지원 여부에 따라 다릅니다.</li><li>소음이 크거나 인식이 어려우면 즉시 터치·제스처 조작으로 전환하세요.</li></ul>
    <p class="guideTip">자동 음성 대기 중 주변 사람의 목소리도 인식될 수 있습니다. 필요할 때만 켜 두세요. 화면이 꺼져도 기존 무전 수신은 유지되지만 새 음성 명령은 앱 화면이 열려 있어야 합니다.</p>
   </section>
-  <p class="guideFooter">NLS 도농고 주차관리앱 · v1.8.8 · Copyright © 2026 Lee Joong Borm</p>
+  <p class="guideFooter">NLS 도농고 주차관리앱 · v1.8.9 · Copyright © 2026 Lee Joong Borm</p>
  </div>
 </dialog>
-<dialog id="voiceSettings"><h2>음성·제스처 설정</h2><label class="autoOption"><input type="checkbox" id="autoSelect"><span><b>자동 음성 대기</b><br>버튼 없이 바로 음성 명령</span></label><label for="recognitionMode">음성 인식 방식</label><select id="recognitionMode"><option value="standard">정확도 우선 (기본 · 인터넷 사용 가능)</option><option value="local">기기 내 인식 우선</option></select><label for="gestureSelect">직접 무전 제스처 선택</label><select id="gestureSelect"><option value="button">직접 무전 제스처 사용 안 함</option><option value="up">볼륨 올리기 빠르게 두 번</option><option value="down">볼륨 내리기 빠르게 두 번</option><option value="shake">휴대폰 두 번 흔들기</option></select><p>자동 음성 대기가 켜져 있으면 신호음이나 별도 호출 없이 명령을 바로 말씀하세요. 무전 송신 명령이 인식되면 진동과 신호음이 울립니다. 신호음이 끝난 뒤 본문을 말하세요. 앱 화면이 열린 상태에서만 음성 대기가 작동하며 기존 백그라운드 무전 수신은 유지됩니다. 선택한 제스처는 자동 음성 대기 ON/OFF와 관계없이 무전 송신을 바로 시작하고, 다시 실행하면 종료합니다. 제스처 무전은 종료어 대신 같은 제스처 또는 약 3초 무음으로 전송합니다.</p><p><b>주차 명령</b><br>A1부터 A7까지 채워줘 / 칠해줘<br>C구역 다 칠해줘<br>B1에서 6까지<br>D구역 1, 3, 6 칠해줘<br>울타리 1번에서 3번 채워줘<br>C구역 5번 채워줘<br>D1에서 D3까지 비워줘<br>B구역 몇 자리 남았어<br>방금 명령 취소</p><p><b>무전 명령</b><br>무전 · 무선 · 무전기 · 무전송신 · 무전송출 · 무선송신 · 무선송출 · 무전전송 · 무선전송 · 무전기 사용 · 무전기 큐 · 무전기 켜줘<br>신호음 후 말하고 이상 · 종료 · 마칩니다 · 완료 · 끝 · 롸저 또는 3초 무음으로 전송합니다. 앞 문장과 종료어를 붙여 말해도 됩니다. 종료어는 Android 13 이상에서 인식 서비스가 지원할 때 동작합니다.</p><p>정확도 우선은 휴대폰의 기본 한국어 인식 서비스를 사용하며 인터넷을 사용할 수 있습니다. 유사한 발음은 보정하되 번호나 동작이 불명확하면 명령을 실행하지 않습니다. 대기 중 다른 사람의 목소리도 인식될 수 있으므로 필요할 때만 켜 두세요.</p><button id="voiceSettingsClose">저장하고 닫기</button></dialog><div id="radio"><small id="radioStatus">서버 연결 필요</small><button id="ptt" disabled>🎙 누른 채로 말하기</button><div class="voiceRow"><button id="voiceButton" disabled>🎤 음성 대기 준비</button><button id="voicePrefs">음성·제스처 설정</button></div><small id="voiceResult" role="status"></small><div class="radioActions"><button id="reset">전체 초기화</button><button id="update">업데이트</button><button id="nativeToggle">앱 완전 종료</button></div><small class="radioCopyright">Copyright © 2026 Lee Joong Borm · Android v1.8.8</small></div><script type="module">
-import {selectVoice} from './voice-match.js';
+<dialog id="voiceSettings"><h2>음성·제스처 설정</h2><label class="autoOption"><input type="checkbox" id="autoSelect"><span><b>자동 음성 대기</b><br>버튼 없이 바로 음성 명령</span></label><label for="recognitionMode">음성 인식 방식</label><select id="recognitionMode"><option value="standard">정확도 우선 (기본 · 인터넷 사용 가능)</option><option value="local">기기 내 인식 우선</option></select><label for="gestureSelect">직접 무전 제스처 선택</label><select id="gestureSelect"><option value="button">직접 무전 제스처 사용 안 함</option><option value="up">볼륨 올리기 빠르게 두 번</option><option value="down">볼륨 내리기 빠르게 두 번</option><option value="shake">휴대폰 두 번 흔들기</option></select><p>자동 음성 대기가 켜져 있으면 신호음이나 별도 호출 없이 명령을 바로 말씀하세요. 무전 송신 명령이 인식되면 진동과 신호음이 울립니다. 신호음이 끝난 뒤 본문을 말하세요. 앱 화면이 열린 상태에서만 음성 대기가 작동하며 기존 백그라운드 무전 수신은 유지됩니다. 선택한 제스처는 자동 음성 대기 ON/OFF와 관계없이 무전 송신을 바로 시작하고, 다시 실행하면 종료합니다. 제스처 무전은 종료어 대신 같은 제스처 또는 약 3초 무음으로 전송합니다.</p><p><b>주차 명령</b><br>A1부터 A7까지 채워줘 / 칠해줘<br>C구역 다 칠해줘<br>B1에서 6까지<br>D구역 1, 3, 6 칠해줘<br>울타리 1번에서 3번 채워줘<br>C구역 5번 채워줘<br>D1에서 D3까지 비워줘<br>B구역 몇 자리 남았어<br>방금 명령 취소</p><p><b>무전 명령</b><br>무전 · 무선 · 무전기 · 무전송신 · 무전송출 · 무선송신 · 무선송출 · 무전전송 · 무선전송 · 무전기 사용 · 무전기 큐 · 무전기 켜줘<br>신호음 후 말하고 이상 · 종료 · 마칩니다 · 완료 · 끝 · 롸저 또는 3초 무음으로 전송합니다. 앞 문장과 종료어를 붙여 말해도 됩니다. 종료어는 Android 13 이상에서 인식 서비스가 지원할 때 동작합니다.</p><p>정확도 우선은 휴대폰의 기본 한국어 인식 서비스를 사용하며 인터넷을 사용할 수 있습니다. 다양한 발음과 인식 후보를 활용합니다. 번호나 동작이 비슷하게 인식된 후보들 사이에서 명확하지 않으면 실행하지 않습니다. 최근 인식 문장을 아래에서 확인할 수 있습니다. 대기 중 다른 사람의 목소리도 인식될 수 있으므로 필요할 때만 켜 두세요.</p><p><b>최근 주차 음성 인식</b><br><span id="lastParkingVoice">아직 인식한 주차 명령이 없습니다.</span></p><button id="voiceSettingsClose">저장하고 닫기</button></dialog><div id="radio"><small id="radioStatus">서버 연결 필요</small><button id="ptt" disabled>🎙 누른 채로 말하기</button><div class="voiceRow"><button id="voiceButton" disabled>🎤 음성 대기 준비</button><button id="voicePrefs">음성·제스처 설정</button></div><small id="voiceResult" role="status"></small><div class="radioActions"><button id="reset">전체 초기화</button><button id="update">업데이트</button><button id="nativeToggle">앱 완전 종료</button></div><small class="radioCopyright">Copyright © 2026 Lee Joong Borm · Android v1.8.9</small></div><script type="module">
+import {selectVoice,isParkingCue} from './voice-match.js';
 import {currentPresence} from './presence.js';
 import {crossedBays,applyDrag} from './drag-selection.js';
 const zones=[['A','후문',15],['B','체육관 왼쪽',7],['F','체육관 오른쪽',10],['C','측면도로',16],['D','농구장 앞',14],['E','테니스코트 앞',8]];
@@ -255,6 +255,13 @@ function syncVoiceReady(){
 }
 document.addEventListener('visibilitychange',syncVoiceReady);
 
+function rememberParkingVoice(heard,result){
+ const msg='인식: '+String(heard||'').slice(0,110)+' · '+result;
+ $('lastParkingVoice').textContent=msg;return msg;
+}
+window.nativeVoiceDiagnostic=text=>{
+ if(!document.hidden&&isParkingCue(text))voiceNotice(rememberParkingVoice(text,'부분 인식 · 다시 말씀하세요'));
+};
 function voiceNotice(text){$('voiceResult').textContent=text;clearTimeout(voiceNoticeTimer);voiceNoticeTimer=setTimeout(()=>{$('voiceResult').textContent=''},8500);}
 $('voicePrefs').onclick=()=>{if(NLSNative.transmitting())return;$('gestureSelect').value=NLSNative.gesture();$('autoSelect').checked=NLSNative.voiceAuto();$('recognitionMode').value=NLSNative.recognitionLocal()?'local':'standard';$('voiceSettings').showModal();syncVoiceReady();};
 $('voiceSettingsClose').onclick=()=>{NLSNative.setGesture($('gestureSelect').value);NLSNative.setRecognitionLocal($('recognitionMode').value==='local');NLSNative.setVoiceAuto($('autoSelect').checked);$('voiceSettings').close();syncVoiceReady();voiceNotice('음성 설정 저장 완료');};$('voiceSettings').addEventListener('close',syncVoiceReady);
@@ -281,14 +288,15 @@ window.nativeVoiceCommand=async (candidates,automatic=false,token=0)=>{try{
  if(document.hidden||!NLSNative.voiceCanDispatch(token))return;
  if(voiceBusy)return voiceNotice('다른 명령 처리 중입니다');
  if(!NLSNative.active()||!NLSNative.online()||NLSNative.receiving())return voiceNotice('무전 수신 또는 연결 상태 변경 · 명령 취소');
- const c=selectVoice(candidates),text=c.text||'';
- if(c.type==='ambiguous')return voiceNotice('번호 또는 동작이 불명확합니다 · 다시 말씀하세요');
- if(automatic&&c.type==='unknown')return;
+ const c=selectVoice(candidates),text=c.text||'',heard=c.heard||text;
+ const parkingLike=isParkingCue(heard)||c.type==='parking';
+ if(c.type==='ambiguous')return voiceNotice(parkingLike?rememberParkingVoice(heard,'번호 또는 동작 불명확 · 다시 말씀하세요'):'명령이 불명확합니다 · 다시 말씀하세요');
+ if(automatic&&c.type==='unknown'){if(parkingLike)voiceNotice(rememberParkingVoice(heard,'구역·번호·동작 확인 필요'));return;}
  if(c.type==='radio'){voiceNotice('무전 시작 · 신호음 뒤 말씀하세요');NLSNative.voiceRadio();return;}
  if(!remote||!connected||!parkingLoaded)return voiceNotice('실시간 공유 연결을 확인하세요');
  if(c.type==='undo'){const r=await undoLast();voiceNotice(r.message);if(r.ok)NLSNative.feedback();return;}
  if(c.type==='query'){const spots=c.ids.length?c.ids:ids;let free=spots.filter(id=>!state[id]).length;voiceNotice((c.ids.length?c.ids.join(', '):'전체')+' · 빈자리 '+free+'면 / '+spots.length+'면');NLSNative.feedback();return;}
- if(c.type!=='parking')return voiceNotice('인식: '+text+' · '+(c.type==='invalid'?'주차면 번호/범위를 확인하세요':'명령을 다시 말씀하세요'));
+ if(c.type!=='parking')return voiceNotice(rememberParkingVoice(heard,c.type==='invalid'?'주차면 번호/범위를 확인하세요':'명령을 다시 말씀하세요'));
  if(c.ids.length>16||c.ids.some(id=>!ids.includes(id)))return voiceNotice('한 구역씩 명확하게 말씀하세요');
  // Absolute states, atomic server transaction; no toggle. Skip blocked bays unless explicitly unlocking them.
  voiceBusy=true;
@@ -302,7 +310,9 @@ window.nativeVoiceCommand=async (candidates,automatic=false,token=0)=>{try{
    }
    return next;
   });
-  if(t.committed){if(changed.length)history.push(changed);voiceNotice('대상: '+c.ids.join(', ')+' · '+changed.length+'면 '+(c.value===1?'주차 완료':c.value===2?'사용불가 설정':'빈자리')+(skipped?' · '+skipped+'면 보호':'') );NLSNative.feedback();}
+  if(t.committed){if(changed.length)history.push(changed);
+   const result='대상: '+c.ids.join(', ')+' · '+changed.length+'면 '+(c.value===1?'주차 완료':c.value===2?'사용불가 설정':'빈자리')+(skipped?' · '+skipped+'면 보호':'');
+   rememberParkingVoice(heard,(c.alternate?'후보 보정: '+text+' · ':'')+result);voiceNotice(result);NLSNative.feedback();}
   else voiceNotice('명령 반영 실패 · 다시 시도하세요');
  }catch(e){voiceNotice('저장 실패 · '+e.message);}finally{voiceBusy=false;}
  }finally{NLSNative.voiceHandled(token);}

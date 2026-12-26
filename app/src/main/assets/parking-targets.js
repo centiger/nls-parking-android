@@ -19,19 +19,19 @@ const tidy=s=>String(s??'').normalize('NFKC').toLowerCase().replace(/[\u3000\s]+
  .replace(/십\s+([일이삼사오육칠팔구])/g,'십$1')
  .replace(/열\s+(한|하나|두|둘|세|셋|네|넷|다섯|여섯)/g,'열$1');
 const whole=/^(?:(?:싹\s*)?다|(?:전부|전체|모두|몽땅)(?:\s*다)?|모든\s*(?:주차\s*면|자리)|통째로|전석|전\s*구간)$/;
-const range=/^\s*(?:부터|에서|~|～|–|—|-|내지)\s*/;
+const range=/^\s*(?:에서부터|부터서|부터|에서|~|～|–|—|-|내지)\s*/;
 const list=/^\s*(?:[,、;\/]|이랑|하고|랑|와|과|및|그리고|또|플러스)\s*/;
 function readZone(s,repeated=false){
  s=s.trimStart();
  for(const [z,re] of ZONES){
   const m=s.match(re);if(!m)continue;
   let rest=s.slice(m[0].length);
-  const marker=rest.match(/^(?:\s*(?:구역|존|라인|구간|측|쪽|앞|옆|주차장))+/);
+  const marker=rest.match(/^(?:\s*(?:주차\s*구역|구역|구혁|지역|구획|존|라인|구간|측|쪽|앞|옆|주차장))+/);
   // In a list, "이" is number 2 unless it explicitly names E or starts "이이".
   if(repeated&&m[0]==='이'&&!marker)continue;
   if(marker)rest=rest.slice(marker[0].length);
   if(/^[a-z]/.test(rest)&&!marker)continue;
-  return {zone:z,explicit:!!marker||m[0].length>1||/[a-f]/.test(m[0]),rest:rest.replace(/^\s*의\s*/,'')};
+  return {zone:z,explicit:!!marker||m[0].length>1||/[a-f]/.test(m[0]),rest:rest.replace(marker?/^\s*(?:(?:에서|의|에|은|는)\s*)?[,·:]?\s*(?:번호\s*)?/:/^\s*의\s*/,'')};
  }
  return null;
 }

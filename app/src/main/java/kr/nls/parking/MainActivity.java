@@ -19,6 +19,7 @@ public class MainActivity extends Activity {
  void beep(int type,int ms){try{if(tone==null)tone=new android.media.ToneGenerator(android.media.AudioManager.STREAM_MUSIC,65);tone.startTone(type,ms);}catch(Exception ignored){}}
  boolean isTransmitting(){return held||acquiring||sending||recorder!=null||voiceCapture!=null||voicePreparing||manualPreparing;}
  boolean voiceTransmission(){return voiceMode&&isTransmitting()&&!sending;}
+ void voiceDiagnostic(String text){if(w!=null)w.evaluateJavascript("window.nativeVoiceDiagnostic&&window.nativeVoiceDiagnostic("+org.json.JSONObject.quote(text)+")",null);}
  void voiceCommand(org.json.JSONArray candidates,boolean automatic,int token){if(w!=null)w.evaluateJavascript("window.nativeVoiceCommand("+candidates.toString()+","+automatic+","+token+")",null);}
  void beginTalk(String id){beginTalk(id,false);}
  void beginTalk(String id,boolean automatic){beginTalk(id,automatic,true);}

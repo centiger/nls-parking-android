@@ -19,6 +19,7 @@ final class VoiceControl implements SensorEventListener {
     volatile boolean preferLocal;
     int engineOverride;
     int failureCount; long holdUntil;
+    String lastPartial="";
     volatile String standbyStatus="🎤 음성 대기 준비";
     Runnable dispatchTimeout, partialStop;
     final Runnable receiveHook=()->beforeReceive();
@@ -126,7 +127,7 @@ final class VoiceControl implements SensorEventListener {
     }
     // Recognition uses the platform service; re-arm only after each terminal callback.
     void listen(int token,boolean automatic){
-        autoSession=automatic;
+        autoSession=automatic;lastPartial="";
         try{
             usingOnDevice=localAvailable()&&(!SpeechRecognizer.isRecognitionAvailable(a)||engineOverride==2||(engineOverride==0&&preferLocal));
             sr=usingOnDevice?SpeechRecognizer.createOnDeviceSpeechRecognizer(a):SpeechRecognizer.createSpeechRecognizer(a);
@@ -144,6 +145,7 @@ final class VoiceControl implements SensorEventListener {
                     // The final transcript, not a partial result, authorizes the actual transmission.
                     if(partialStop!=null){h.removeCallbacks(partialStop);partialStop=null;}
                     String best=best(b);
+                    if(!best.isEmpty())lastPartial=best;
                     if(VoiceKeywords.startWord(best)){partialStop=()->{if(current()&&canListen()&&sr!=null){try{sr.stopListening();}catch(Exception ignored){}}};h.postDelayed(partialStop,420);}
                 }
                 public void onEvent(int t,Bundle b){}
@@ -156,13 +158,14 @@ final class VoiceControl implements SensorEventListener {
                 .putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE,usingOnDevice);
             if(Build.VERSION.SDK_INT>=33)i.putStringArrayListExtra(RecognizerIntent.EXTRA_BIASING_STRINGS,VoiceBias.commandWords());
             sr.startListening(i);
-            timeout=()->{if(token==serial&&listening){cancelCommand();holdUntil=SystemClock.elapsedRealtime()+350;standbyStatus=autoEnabled?"음성 대기 재연결":"음성 명령 시간 초과";}};
+            timeout=()->{if(token==serial&&listening){if(canListen()&&!lastPartial.isEmpty())a.voiceDiagnostic(lastPartial);cancelCommand();holdUntil=SystemClock.elapsedRealtime()+350;standbyStatus=autoEnabled?"음성 대기 재연결":"음성 명령 시간 초과";}};
             h.postDelayed(timeout,automatic?30000:12000);
         }catch(Exception ex){recognitionError(SpeechRecognizer.ERROR_CLIENT,automatic);}
     }
     static String best(Bundle b){if(b==null)return "";ArrayList<String> list=b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);return list==null||list.isEmpty()||list.get(0)==null?"":list.get(0).trim();}
     void recognitionError(int e,boolean automatic){
         boolean onDevice=usingOnDevice;
+        if((e==SpeechRecognizer.ERROR_NO_MATCH||e==SpeechRecognizer.ERROR_SPEECH_TIMEOUT)&&canListen()&&!lastPartial.isEmpty())a.voiceDiagnostic(lastPartial);
         cancelCommand();
         boolean silence=e==SpeechRecognizer.ERROR_NO_MATCH||e==SpeechRecognizer.ERROR_SPEECH_TIMEOUT;
         if(silence){failureCount=0;holdUntil=SystemClock.elapsedRealtime()+150;standbyStatus=automatic?"음성 대기 연결 중":"음성을 인식하지 못했습니다";return;}
@@ -194,7 +197,7 @@ final class VoiceControl implements SensorEventListener {
         }
         cancelCommand();failureCount=0;
         holdUntil=SystemClock.elapsedRealtime()+350;
-        if(candidates.length()==0||!canListen())return;
+        if(candidates.length()==0||!canListen()){if(canListen()&&!lastPartial.isEmpty())a.voiceDiagnostic(lastPartial);return;}
         // Main thread serial protects against queued stale commands and audio-loop echoes.
         final int token=serial;
         dispatching=true;standbyStatus="음성 명령 처리 중";
