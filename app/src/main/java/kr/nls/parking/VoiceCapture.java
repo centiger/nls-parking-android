@@ -4,6 +4,7 @@ import android.media.*;
 import android.os.*;
 import android.speech.*;
 import android.content.Intent;
+import android.content.Context;
 import java.io.*;
 import java.nio.ByteBuffer;
 import java.util.*;
@@ -13,7 +14,14 @@ import java.util.concurrent.ArrayBlockingQueue;
  * speech recognition. Recognition never owns a second microphone intentionally. */
 final class VoiceCapture {
     static final int RATE=16000, FRAME=640; // 20ms mono PCM16
-    final MainActivity a;
+    interface Host {
+        void finishVoice(VoiceCapture capture,boolean send);
+        void voiceCaptureEnded(VoiceCapture capture);
+        void voiceRecorded(VoiceCapture capture,File file,String error);
+        void message(String text);
+    }
+    final Context context;
+    final Host host;
     final Handler h;
     final boolean useKeywords;
     volatile boolean running=true, send=true;
@@ -25,7 +33,8 @@ final class VoiceCapture {
     Runnable terminal, keywordRetry;
     volatile int keywordGeneration; int keywordRestarts; boolean keywordDefault, keywordUsingOnDevice;
     volatile boolean recognizedSpeech, keywordEnded;
-    VoiceCapture(MainActivity a,boolean useKeywords){this.a=a;h=a.handler;this.useKeywords=useKeywords;}
+    VoiceCapture(MainActivity a,boolean useKeywords){this(a,a.handler,a,useKeywords);}
+    VoiceCapture(Context context,Handler h,Host host,boolean useKeywords){this.context=context;this.h=h;this.host=host;this.useKeywords=useKeywords;}
 
     void start(){
         new Thread(this::capture,"nls-voice-capture").start();
@@ -48,7 +57,7 @@ final class VoiceCapture {
     void finishFromKeyword(){
         if(!running)return;
         keywordEnded=true;
-        a.finishVoice(this,true);
+        host.finishVoice(this,true);
     }
     void result(Bundle b,boolean stable){
         if(!running||b==null)return;
@@ -73,16 +82,16 @@ final class VoiceCapture {
         if(!running)return;
         final int epoch=++keywordGeneration;
         try{
-            if(!SpeechRecognizer.isRecognitionAvailable(a)&&!SpeechRecognizer.isOnDeviceRecognitionAvailable(a))return;
+            if(!SpeechRecognizer.isRecognitionAvailable(context)&&!SpeechRecognizer.isOnDeviceRecognitionAvailable(context))return;
             ParcelFileDescriptor[] p=ParcelFileDescriptor.createPipe();readPipe=p[0];writePipe=p[1];
-            keywordUsingOnDevice=!keywordDefault&&SpeechRecognizer.isOnDeviceRecognitionAvailable(a);recognizer=keywordUsingOnDevice?SpeechRecognizer.createOnDeviceSpeechRecognizer(a):SpeechRecognizer.createSpeechRecognizer(a);
+            keywordUsingOnDevice=!keywordDefault&&SpeechRecognizer.isOnDeviceRecognitionAvailable(context);recognizer=keywordUsingOnDevice?SpeechRecognizer.createOnDeviceSpeechRecognizer(context):SpeechRecognizer.createSpeechRecognizer(context);
             recognizer.setRecognitionListener(new RecognitionListener(){
                 public void onReadyForSpeech(Bundle b){} public void onBeginningOfSpeech(){} public void onRmsChanged(float f){} public void onBufferReceived(byte[] b){} public void onEndOfSpeech(){}
                 boolean current(){return running&&epoch==keywordGeneration;}
                 public void onError(int e){if(!current())return;
                     if(keywordUsingOnDevice&&(e==SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED||e==SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE||e==SpeechRecognizer.ERROR_CLIENT)){rearmKeyword(true);return;}
                     if(e==SpeechRecognizer.ERROR_NO_MATCH||e==SpeechRecognizer.ERROR_SPEECH_TIMEOUT){rearmKeyword(false);return;}
-                    closeRecognition();a.message("종료어 인식 제한 · 3초 무음으로 종료");
+                    closeRecognition();host.message("종료어 인식 제한 · 3초 무음으로 종료");
                 }
                 public void onResults(Bundle b){if(!current())return;result(b,true);if(running&&epoch==keywordGeneration)rearmKeyword(false);}
                 public void onPartialResults(Bundle b){if(current())result(b,false);}
@@ -123,13 +132,19 @@ final class VoiceCapture {
             while(running){
                 int n=mic.read(buf,0,buf.length);if(n<0)throw new IOException("마이크 읽기 실패");if(n==0)continue;
                 long now=SystemClock.elapsedRealtime();pcm.write(buf,0,n);
+                // A phone call or another recorder may have priority over the
+                // background microphone. Report it instead of silently sending.
+                if(context instanceof RadioService&&Build.VERSION.SDK_INT>=29&&now-start>600){
+                    AudioRecordingConfiguration config=mic.getActiveRecordingConfiguration();
+                    if(config!=null&&config.isClientSilenced())throw new IOException("다른 앱이 마이크를 사용 중이거나 백그라운드 마이크가 차단되었습니다");
+                }
                 // If the device's recognition provider grabs the microphone instead of
                 // consuming the pipe, stop recognition; recording and silence timeout remain.
                 if(Build.VERSION.SDK_INT>=29&&pipeActive){
                     AudioRecordingConfiguration c=mic.getActiveRecordingConfiguration();
-                    if(c!=null&&c.isClientSilenced()){pipeActive=false;h.post(()->{closeRecognition();a.message("종료어 인식 제한 · 3초 무음으로 종료");});}
+                    if(c!=null&&c.isClientSilenced()){pipeActive=false;h.post(()->{closeRecognition();host.message("종료어 인식 제한 · 3초 무음으로 종료");});}
                 }
-                if(pipeActive&&!frames.offer(Arrays.copyOf(buf,n))){pipeActive=false;h.post(()->{closeRecognition();a.message("종료어 인식 제한 · 3초 무음으로 종료");});}
+                if(pipeActive&&!frames.offer(Arrays.copyOf(buf,n))){pipeActive=false;h.post(()->{closeRecognition();host.message("종료어 인식 제한 · 3초 무음으로 종료");});}
                 double sum=0;for(int k=0;k+1<n;k+=2){short v=(short)((buf[k]&255)|(buf[k+1]<<8));sum+=(double)v*v;}
                 double rms=Math.sqrt(sum/Math.max(1,n/2));
                 levels[framesSeen++%levels.length]=rms;
@@ -140,7 +155,7 @@ final class VoiceCapture {
                 if(now-lastVoice>=3000||now-start>=19500){running=false;break;}
             }
         }catch(Exception e){error="음성 녹음 실패: "+e.getMessage();send=false;}
-        finally{if(mic!=null){try{mic.stop();}catch(Exception ignored){}mic.release();}h.post(()->{closeRecognition();a.voiceCaptureEnded(this);});}
+        finally{if(mic!=null){try{mic.stop();}catch(Exception ignored){}mic.release();}h.post(()->{closeRecognition();host.voiceCaptureEnded(this);});}
         if(send&&(spoke||recognizedSpeech)&&pcm.size()>=RATE/5*2){
             try{
                 byte[] all=pcm.toByteArray();
@@ -150,11 +165,11 @@ final class VoiceCapture {
         }
         if(!send&&result!=null){result.delete();result=null;}
         final File f=result;final String e=error;
-        h.post(()->a.voiceRecorded(this,f,e));
+        h.post(()->host.voiceRecorded(this,f,e));
     }
     // Keep the same AAC / MP4 wire format used by Android 1.4–1.6.
     File encode(byte[] pcm)throws Exception{
-        File out=File.createTempFile("nls_voice",".m4a",a.getCacheDir());
+        File out=File.createTempFile("nls_voice",".m4a",context.getCacheDir());
         MediaCodec codec=null;MediaMuxer mux=null;boolean started=false,success=false;
         try{
             MediaFormat fmt=MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC,RATE,1);

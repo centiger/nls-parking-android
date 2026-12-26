@@ -111,14 +111,14 @@ final class VoiceControl implements SensorEventListener {
     }
     // Dedicated button toggles persistent hands-free standby. Gestures directly start or end a radio transmission.
     void toggleAuto(){
-        if(a.voiceTransmission()){a.endTalk(true);return;}
+        if(a.voiceTransmission()){if(!RadioService.finishBackground())a.endTalk(true);return;}
         if(autoEnabled&&!permission()){permissionAsked=false;askPermission();return;}
         configureAuto(!autoEnabled);
     }
     // Gestures start/stop the radio directly, independent of the speech standby.
     void activate(){
         if(!foreground||!RadioService.active||!RadioService.online||!sessionReady){a.message("앱을 열고 서버에 접속하세요");return;}
-        if(a.voiceTransmission()){a.endTalk(true);return;}
+        if(a.voiceTransmission()){if(!RadioService.finishBackground())a.endTalk(true);return;}
         if(!canListen()){a.message("무전 사용 중 · 잠시 후 다시 시도");return;}
         if(!permission()){permissionAsked=false;askPermission();return;}
         // The native radio acquires the floor after cancelling any active recognizer.
