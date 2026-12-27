@@ -7,18 +7,18 @@ for(let n=11;n<=99;n++){let tens=Math.floor(n/10);words[(tens===1?'십':sino[ten
 Object.assign(words,{열한:11,열하나:11,열두:12,열둘:12,열세:13,열셋:13,열네:14,열넷:14,열다섯:15,열여섯:16});
 const numRe=new RegExp('^(?:[0-9]+|'+Object.keys(words).sort((a,b)=>b.length-a.length).join('|')+')');
 const ZONES=[
- ['A',/^(?:후문|에이|애이|a)/],
- ['B',/^(?:체육관\s*(?:왼쪽|왼편|좌측|좌편|옆쪽|옆)|비이|비|삐|b)/],
+ ['A',/^(?:후문|후몬|에이|애이|a)/],
+ ['B',/^(?:(?:체육관|체육간)\s*(?:왼쪽|왼편|좌측|좌편|옆쪽|옆)|비이|비|삐|b)/],
  ['C',/^(?:울타리|울타릴|펜스|측면\s*도로|씨이|씨|시|c)/],
  ['D',/^(?:농구\s*장|디이|디|띠|d)/],
  ['E',/^(?:테니스\s*(?:코트|장)?|이이|이|e)/],
- ['F',/^(?:성가대석|성가대\s*자리|성가대|체육관\s*(?:오른쪽|오른편|우측|우편)|에프|애프|에푸|애푸|f)/]
+ ['F',/^(?:성가대석|성가대썩|성가대\s*자리|성가대|(?:체육관|체육간)\s*(?:오른쪽|오른편|우측|우편)|에프|애프|에푸|애푸|f)/]
 ];
 const tidy=s=>String(s??'').normalize('NFKC').toLowerCase().replace(/[\u3000\s]+/g,' ').trim()
  .replace(/^(?:(?:자|저기|잠깐만|주차\s*관리|엔엘에스|nls|지금)\s*[,!]?\s*)+/,'')
  .replace(/십\s+([일이삼사오육칠팔구])/g,'십$1')
  .replace(/열\s+(한|하나|두|둘|세|셋|네|넷|다섯|여섯)/g,'열$1');
-const whole=/^(?:(?:싹\s*)?다|(?:전부|전체|모두|몽땅)(?:\s*다)?|모든\s*(?:주차\s*면|자리)|통째로|전석|전\s*구간)$/;
+const whole=/^(?:(?:싹\s*)?다|(?:전부|전체|모두|몽땅)(?:\s*다)?|모든\s*(?:주차\s*면|자리)|통째로|전석|전\s*구간|가득|꽉)$/;
 const range=/^\s*(?:에서부터|부터서|부터|에서|~|～|–|—|-|내지)\s*/;
 const list=/^\s*(?:[,、;\/]|이랑|하고|랑|와|과|및|그리고|또|플러스)\s*/;
 function readZone(s,repeated=false){
@@ -42,7 +42,8 @@ function readNumber(s){
  rest=rest.replace(/^\s*(?:번(?:째)?|칸|면|호)(?:\s*자리)?/,'');
  return {value:v,rest};
 }
-export function hasZoneReference(s){const z=readZone(tidy(s));return !!z&&(z.explicit||!!readNumber(z.rest)||whole.test(z.rest.trim()));}
+export function hasZoneReference(s){const z=readZone(tidy(s));return !!z&&(z.explicit||!!readNumber(z.rest)||whole.test(z.rest.trim())||/^\s*만\s*(?:차|자|찬|짜|쵸)/.test(z.rest));}
+export function zoneReference(s){return readZone(tidy(s))?.zone??null;}
 export function parseParkingTarget(input,{allowZoneOnly=false}={}){
  let s=tidy(input).replace(/[.!?。·]+$/,'').trim();
  // Polite/grammatical suffix belongs to the selection, not a bay number.

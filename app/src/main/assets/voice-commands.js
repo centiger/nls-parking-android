@@ -14,7 +14,7 @@ const actions=[
  {value:0,unblock:true,re:request('사용\\s*불가\\s*(?:해제|풀어)|(?:차단|막은\\s*것)\\s*(?:해제|풀어)|사용\\s*가능(?:으로|하게)?(?:\\s*처리)?')},
  {value:2,re:request('사용\\s*불가(?:\\s*설정)?|폐쇄|막아|차단')},
  {value:0,re:request('비워|비우(?:기|세요)|비움|빈\\s*자리(?:로|변경|처리)?|출차(?:\\s*(?:완료|처리))?|차(?:가|를)?\\s*(?:빠졌(?:어|어요|습니다)?|나갔(?:어|어요|습니다)?|뺐(?:어|어요|습니다)?|빼)|주차\\s*해제|공석|차\\s*빼|빼줘')},
- {value:1,whole:true,re:request('만차')},
+ {value:1,whole:true,re:request('만\\s*차(?:로|\\s*처리)?')},
  {value:1,re:request('채워|채우(?:기|세요)|채움|채워\\s*놔|채워\\s*놓아|주차(?:\\s*(?:완료|했(?:어|어요|습니다)?|됐(?:어|어요|습니다)?|되었(?:어|어요|습니다)?|시켜|처리|로|해))?|차(?:가|를)?\\s*(?:들어갔(?:어|어요|습니다)?|댔(?:어|어요|습니다)?|세웠(?:어|어요|습니다)?|있어)|입차|찼(?:어|어요|습니다)')}
 ];
 const query=/(?:몇\s*(?:대|개|자리|칸)(?:\s*(?:남았(?:어|나요|니|습니까)?|있(?:어|나요|니|습니까)?))?|얼마나\s*남았(?:어|나요|니|습니까)?|(?:주차\s*)?현황(?:\s*(?:알려\s*(?:줘|주세요)|보여\s*(?:줘|주세요)))?|(?:남은\s*자리|빈\s*자리|주차\s*가능(?:한\s*자리)?)(?:\s*(?:알려\s*(?:줘|주세요)|몇\s*(?:대|자리|개|칸)|있(?:어|나요|니|습니까)))|자리\s*있(?:어|냐|나|나요))\s*$/;
@@ -22,6 +22,7 @@ function selection(body,{allowZoneOnly=false}={}){
  return parseParkingTarget(body.replace(/\s*(?:좀|부탁)\s*$/,'').trim(),{allowZoneOnly});
 }
 export function parseVoice(input){
+ if(/[?？]/.test(String(input??'')))return {type:'unknown'};
  let s=clean(input);
  if(!s)return {type:'unknown'};
  if(radioIntent(s))return {type:'radio'};
@@ -54,7 +55,7 @@ export function parseVoice(input){
  return {type:'unknown'};
 }
 export function parsePassiveVoice(input){
- const s=clean(input),c=parseVoice(s);
+ const s=clean(input),c=parseVoice(input);
  if(c.type==='undo')return /^(?:방금|마지막)\s*(?:명령|변경|작업|실행)/.test(s)?c:{type:'unknown'};
  return c;
 }

@@ -2,14 +2,14 @@
 // command words may be repaired; never map one valid parking number to another.
 import {parsePassiveVoice,parseVoice,normalizeFillAlias} from './voice-commands.js';
 import {radioIntent,radioVeto,hasRadioCue} from './radio-intent.js';
-import {hasZoneReference} from './parking-targets.js';
+import {hasZoneReference,zoneReference,limits} from './parking-targets.js';
 
 const validTypes=new Set(['radio','parking','query','undo']);
 const deny=/(?:(?:주지|채우지|비우지)\s*(?:마|말|않)|하지\s*마|하지\s*말|하지\s*않|하지\s*못|안\s*(?:채워|비워|(?:색\s*)?칠\s*해|해|할|하겠)|취소해라|아니야|말고|아니\s+(?:채워|비워|(?:색\s*)?칠\s*해)|그만|중지)/;
 const zonePrefix={test:hasZoneReference};
 
 function trim(s){
- return String(s??'').normalize('NFKC').replace(/[「」“”‘’]/g,'').replace(/\s+/g,' ').trim().replace(/[,.!?·。]+$/,'').trim();
+ return String(s??'').normalize('NFKC').replace(/[「」“”‘’]/g,'').replace(/\s+/g,' ').trim().replace(/[,.!·。]+$/,'').trim();
 }
 
 function corrected(text){
@@ -29,7 +29,7 @@ function corrected(text){
 }
 export function matchVoice(input){
  const text=trim(input);
- if(!text)return {type:'unknown',text};
+ if(!text||/[?？]/.test(text))return {type:'unknown',text};
  const radio=radioIntent(text);
  if(radio&&!deny.test(text))return {...radio,text,normalized:text};
  if(deny.test(text))return {type:'unknown',text};
@@ -53,8 +53,8 @@ function conf(v){return typeof v==='number'&&v>=0&&v<=1?v:null;}
 export function isParkingCue(s){
  const n=corrected(trim(s));
  return hasZoneReference(n)||/^(?:[a-f]|에이|애이|비이?|삐|씨이?|시|디이?|띠|이이?|에프|애프|에푸|애푸)\s*(?:구역|구혁|지역|구간|라인|존|주차|[0-9])/i.test(n)||
- /^(?:후문|울타리|울타릴|펜스|농구\s*장|테니스\s*코트|체육관|측면\s*도로)/.test(n)||
- /(?:채워|체워|칠\s*해|비워|주차\s*완료|출차\s*완료)\s*(?:줘요?|주세요|조|죠|요)?$/.test(n);
+ /^(?:후문|울타리|울타릴|펜스|농구\s*장|테니스\s*(?:코트|장)?|성가대|체육관|측면\s*도로)/.test(n)||
+ /(?:만\s*차|채워|체워|칠\s*해|비워|주차\s*완료|출차\s*완료)\s*(?:줘요?|주세요|조|죠|요)?$/.test(n);
 }
 function domain(s){return hasRadioCue(s)||isParkingCue(s)||/무전|무선|무젠|무진|송신|송출|명령/.test(s);}
 const legacyDomain=s=>hasRadioCue(s)||zonePrefix.test(s)||/무전|무선|무젠|무진|송신|송출|채워|체워|칠\s*해|비워|주차|출차|빈\s*자리|명령|구역/.test(s);
@@ -78,7 +78,7 @@ export function selectVoice(input){
  const top=items[0], heard=top.text;
  const reject=(type='unknown')=>({type,text:heard,heard});
  // Never repair explicit negation, an out-of-range number or a cross-zone range.
- if(deny.test(heard)||(top.type==='invalid'&&['bounds','cross-zone'].includes(top.reason))||(top.type==='unknown'&&radioVeto(heard))||(top.type!=='undo'&&/취소/.test(heard)))return reject(top.type==='invalid'?'invalid':'unknown');
+ if(/[?？]/.test(heard)||deny.test(heard)||(top.type==='invalid'&&['bounds','cross-zone'].includes(top.reason))||(top.type==='unknown'&&radioVeto(heard))||(top.type!=='undo'&&/취소/.test(heard)))return reject(top.type==='invalid'?'invalid':'unknown');
  const parkingCue=isParkingCue(heard);
  if(top.type==='radio'||(!parkingCue&&!items.some(isParking)))return {...selectNonParkingVoice(input),heard};
  const candidates=items.filter(x=>valid(x)&&(!parkingCue||x.type!=='radio'||top.type==='radio'));
@@ -95,6 +95,15 @@ export function selectVoice(input){
   if(!domain(heard)&&supporters<2)return reject();
   if(isParking(chosen)){
    if(!parkingCue)return reject();
+   const onlyZone=chosen.ids?.[0]?.[0];
+   const full=onlyZone&&chosen.ids.length===limits[onlyZone]&&chosen.ids.every(id=>id[0]===onlyZone);
+   if(full){
+    // Never turn a garbled number or another zone into an entire-zone update.
+    // A near "만차" transcription requires a matching complete alternate.
+    const anchored=zoneReference(heard)===onlyZone;
+    const completeScope=/(?:전부|전체|모두|몽땅|싹\s*다|다\s*(?:채|체|칠|비))|만\s*(?:차|자|찬|짜|쵸)/.test(heard);
+    if(!anchored||!completeScope||/\d|(?:[일이삼사오육칠팔구십한두세네다섯여섯]+)\s*(?:번|칸|면)/.test(heard))return reject('ambiguous');
+   }
    // Do not accept a deep, unsupported guess or a truncated implicit alternative.
    if(chosen.index>3&&supporters<2)return reject();
    if(chosen.confidence!==null&&chosen.confidence<.18&&supporters<2&&chosen.index>1)return reject();
@@ -125,7 +134,7 @@ function selectNonParkingVoice(input){
  if(!items.length)return {type:'unknown',text:''};
  const top=items[0];
  // Explicit negation or explicit out-of-range number cannot be "corrected" to a different instruction.
- if(deny.test(top.text)||top.type==='invalid'||(top.type==='unknown'&&radioVeto(top.text))||(top.type!=='undo'&&/취소/.test(top.text)))return {type:top.type==='invalid'?'invalid':'unknown',text:top.text};
+ if(/[?？]/.test(top.text)||deny.test(top.text)||top.type==='invalid'||(top.type==='unknown'&&radioVeto(top.text))||(top.type!=='undo'&&/취소/.test(top.text)))return {type:top.type==='invalid'?'invalid':'unknown',text:top.text};
  const candidates=items.filter(x=>validTypes.has(x.type)&&(!(x.confidence!==null&&x.confidence<.18)||(x.index===0&&x.type==='radio'&&!x.fuzzy)));
  if(!candidates.length)return {type:'unknown',text:top.text};
  const chosen=candidates[0];
