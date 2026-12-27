@@ -53,6 +53,8 @@ final class BackgroundRadio implements SensorEventListener, VoiceCapture.Host {
         sensors=(SensorManager)service.getSystemService(Context.SENSOR_SERVICE);
         voiceStandby=new BackgroundVoice(service,this);
     }
+    String shakeMode(){return ShakeDetector.validated(prefs.getString("shake_mode",ShakeDetector.DEFAULT));}
+    String shakeInstruction(){return ShakeDetector.instruction(shakeMode());}
     boolean shakeEnabled(){return prefs.getBoolean("background_shake",false);}
     boolean voiceEnabled(){return prefs.getBoolean("background_voice",false);}
     boolean parkingEnabled(){return prefs.getBoolean("background_parking",false);}
@@ -77,10 +79,10 @@ final class BackgroundRadio implements SensorEventListener, VoiceCapture.Host {
     String status(){return status;}
     String diagnostic(){return diagnostic;}
     private void updateDiagnostic(){
-        diagnostic=String.format(Locale.US,"마이크 서비스: %s · 권한: %s · 서버: %s · 센서: %s · 백그라운드 신호 %,d회 · 최대 %.2fg / 움직임 %.2fg · 흔들림 %d회 · 두 번 인식 %d회 · %s",
+        diagnostic=String.format(Locale.US,"마이크 서비스: %s · 권한: %s · 서버: %s · 센서: %s · 백그라운드 신호 %,d회 · 최대 %.2fg / 움직임 %.2fg · %s · 유효 충격 %d회 · 제외 %d회 · 제스처 %d회 · %s",
             service.micReady()?"준비":"미준비",
             service.checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED?"허용":"미허용",
-            RadioService.online?"연결":"끊김",registered?"연결":"정지",sensorEvents,shake.maxRaw(),shake.maxMotion(),shake.peaks(),shake.gestures(),lastAttempt);
+            RadioService.online?"연결":"끊김",registered?"연결":"정지",sensorEvents,shake.maxRaw(),shake.maxMotion(),ShakeDetector.label(shakeMode()),shake.peaks(),shake.rejected(),shake.gestures(),lastAttempt);
     }
     private void resetTest(){
         sensorEvents=0;lastSensorAt=0;lastAttempt="아직 송신 시도 없음";shake.reset();updateDiagnostic();
@@ -96,6 +98,7 @@ final class BackgroundRadio implements SensorEventListener, VoiceCapture.Host {
     /** Keep the accelerometer subscription from the proven shake version. */
     void sync(boolean visible){
         if(disposed)return;
+        shake.setMode(shakeMode());
         if(!parkingEnabled()&&parkingBusy)cancelParking();
         if(!enabled()){
             voiceStandby.sync(false);stopSensor();cancel();service.releaseMicrophoneType();inBackground=false;message("백그라운드 무전 옵션 OFF");return;
@@ -124,7 +127,7 @@ final class BackgroundRadio implements SensorEventListener, VoiceCapture.Host {
             if(standbyWake==null){voiceStandby.sync(false);stopSensor();message("화면 꺼짐 상태의 무전 대기 시작 실패");return;}
             h.postDelayed(expire,STANDBY_LIMIT);
         }
-        if(!busy())message(shakeEnabled()?"백그라운드 흔들기 대기 · 휴대폰 두 번 흔들기":"백그라운드 음성 대기 준비");
+        if(!busy())message(shakeEnabled()?"백그라운드 흔들기 대기 · "+shakeInstruction():"백그라운드 음성 대기 준비");
         voiceStandby.sync(speechEnabled());
         updateDiagnostic();
     }
@@ -171,7 +174,7 @@ final class BackgroundRadio implements SensorEventListener, VoiceCapture.Host {
         boolean detected=shake.sample(v[0]/gravity,v[1]/gravity,v[2]/gravity,now);
         if(now-lastSensorAt>=1000){lastSensorAt=now;updateDiagnostic();}
         if(detected){
-            setAttempt("두 번 흔들기 감지");
+            setAttempt(shakeInstruction()+" 감지");
             if(stoppable()){finishByGesture();return;}
             if(phase==IDLE)begin(false);
         }
@@ -232,6 +235,10 @@ final class BackgroundRadio implements SensorEventListener, VoiceCapture.Host {
     private void cancelParking(){
         ++parkingGeneration;parkingBusy=false;
         if(parkingTimeout!=null){h.removeCallbacks(parkingTimeout);parkingTimeout=null;}
+    }
+    void parkingRejected(String heard){
+        if(!parkingEnabled()||!voiceStandbyAllowed())return;
+        parkingFeedback("주차 명령 불명확 · 다시 말씀하세요: "+heard,false);
     }
     private void parkingFeedback(String text,boolean ok){
         if(disposed||!RadioService.active||!parkingEnabled())return;
@@ -304,7 +311,7 @@ final class BackgroundRadio implements SensorEventListener, VoiceCapture.Host {
         if(g!=generation||phase!=CUE)return;
         if(!canContinue()){cancel();message("송신 중지 · 연결 또는 마이크 확인");return;}
         phase=RECORDING;
-        capture=new VoiceCapture(service,h,this,useEndWords);message(useEndWords?"백그라운드 음성 송신 중 · 종료어 또는 3초 무음":"백그라운드 송신 중 · 두 번 흔들기 또는 3초 무음으로 종료");capture.start();
+        capture=new VoiceCapture(service,h,this,useEndWords);message(useEndWords?"백그라운드 음성 송신 중 · 종료어 또는 3초 무음":"백그라운드 송신 중 · 동일 흔들기 또는 3초 무음으로 종료");capture.start();
         recordTimeout=()->{if(g==generation&&phase==RECORDING)finishByGesture();};
         h.postDelayed(recordTimeout,20000);
     }

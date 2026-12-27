@@ -97,6 +97,8 @@ public class MainActivity extends Activity implements VoiceCapture.Host {
      RadioService.refreshBackground();
      if(value&&checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED){voice.permissionAsked=false;voice.askPermission();}
  });}
+ @JavascriptInterface public String shakeMode(){return ShakeDetector.validated(getSharedPreferences("nls_voice",MODE_PRIVATE).getString("shake_mode",ShakeDetector.DEFAULT));}
+ @JavascriptInterface public void setShakeMode(String value){runOnUiThread(()->voice.configureShakeMode(value));}
  @JavascriptInterface public String gesture(){return voice.gesture;}
  @JavascriptInterface public void setGesture(String value){runOnUiThread(()->voice.setting(value));}
  @JavascriptInterface public void voiceActivate(){runOnUiThread(()->voice.activate());}

@@ -16,6 +16,7 @@ final class BackgroundVoice {
     private int generation, failures, engineOverride;
     private boolean active, listening, local, wasEligible, lastPreferLocal;
     private long holdUntil;
+    private String lastPartial="";
     private Runnable timeout,partialStop;
     private volatile String state="백그라운드 음성 대기 OFF";
     private volatile String last="아직 백그라운드 음성 명령 없음";
@@ -68,6 +69,7 @@ final class BackgroundVoice {
         listen(++generation);
     }
     private void listen(int token){
+        lastPartial="";
         try{
             sr=local?SpeechRecognizer.createOnDeviceSpeechRecognizer(service):SpeechRecognizer.createSpeechRecognizer(service);
             listening=true;
@@ -93,6 +95,7 @@ final class BackgroundVoice {
                         owner.applyParking(command);
                     }else if(dispatch&&parkingCue&&owner.parkingEnabled()){
                         detail("주차 명령 미실행 · 구역/번호/동작 확인: "+top);
+                        if(BackgroundParkingWords.clearCue(top))owner.parkingRejected(top);
                     }else if(dispatch&&selected!=null){
                         detail("인식: "+selected+" · 송신 시작 요청");
                         owner.startFromVoice();
@@ -106,6 +109,7 @@ final class BackgroundVoice {
                     // Only stop recognition early for a complete explicit call.
                     // A partial transcript can never itself authorize recording.
                     ArrayList<String> results=b==null?null:b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
+                    if(results!=null&&!results.isEmpty()&&results.get(0)!=null)lastPartial=results.get(0);
                     if(owner.voiceEnabled()&&results!=null&&!results.isEmpty()&&BackgroundRadioWords.explicit(results.get(0))){
                         partialStop=()->{if(current()&&eligible()&&sr!=null)try{sr.stopListening();}catch(Exception ignored){}};
                         h.postDelayed(partialStop,650);
@@ -134,6 +138,7 @@ final class BackgroundVoice {
         if(!eligible())return;
         long now=SystemClock.elapsedRealtime();
         if(e==SpeechRecognizer.ERROR_NO_MATCH||e==SpeechRecognizer.ERROR_SPEECH_TIMEOUT){
+            if(owner.parkingEnabled()&&BackgroundParkingWords.likely(lastPartial))detail("주차 음성 확정 실패 · "+lastPartial);
             failures=0;holdUntil=now+180;return;
         }
         failures=Math.min(6,failures+1);

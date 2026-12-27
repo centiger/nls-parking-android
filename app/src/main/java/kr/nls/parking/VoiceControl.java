@@ -25,18 +25,25 @@ final class VoiceControl implements SensorEventListener {
     final Runnable receiveHook=()->beforeReceive();
     final Runnable ticker=new Runnable(){public void run(){if(foreground){tick();h.postDelayed(this,160);}}};
     SpeechRecognizer sr; MediaPlayer cue;
-    volatile int serial; long firstKeyAt,lastShake,firstShake;int shakeHits;
+    volatile int serial; long firstKeyAt;
+    final ShakeDetector shakeDetector=new ShakeDetector();
     Runnable singleVolume, timeout, cueTimeout, availability;
     VoiceControl(MainActivity a){
         this.a=a;h=a.handler;sensors=(SensorManager)a.getSystemService(Context.SENSOR_SERVICE);
         prefs=a.getSharedPreferences("nls_voice",Context.MODE_PRIVATE);
-        gesture=prefs.getString("gesture","button");autoEnabled=prefs.getBoolean("auto_enabled",true);preferLocal=prefs.getBoolean("recognition_local",false);
+        gesture=prefs.getString("gesture","button");shakeDetector.setMode(prefs.getString("shake_mode",ShakeDetector.DEFAULT));autoEnabled=prefs.getBoolean("auto_enabled",true);preferLocal=prefs.getBoolean("recognition_local",false);
     }
     void setting(String s){
         if(!s.equals("button")&&!s.equals("up")&&!s.equals("down")&&!s.equals("shake"))return;
-        gesture=s;prefs.edit().putString("gesture",s).apply();firstKeyAt=0;shakeHits=0;
+        gesture=s;prefs.edit().putString("gesture",s).apply();firstKeyAt=0;shakeDetector.reset();
         if(singleVolume!=null){h.removeCallbacks(singleVolume);singleVolume=null;}
         register();
+    }
+    void configureShakeMode(String value){
+        String mode=ShakeDetector.validated(value);
+        prefs.edit().putString("shake_mode",mode).apply();
+        shakeDetector.setMode(mode);
+        RadioService.refreshBackground();
     }
     void resume(){foreground=true;register();RadioService.beforePlayback=receiveHook;h.removeCallbacks(ticker);h.post(ticker);}
     void setReady(boolean value){if(sessionReady==value)return;sessionReady=value;if(!value){if(commandActive()||dispatching)cancelCommand();}else{holdUntil=SystemClock.elapsedRealtime()+250;tick();}}
@@ -72,7 +79,7 @@ final class VoiceControl implements SensorEventListener {
         listen(++serial,true);
     }
     void pause(){foreground=false;h.removeCallbacks(ticker);if(RadioService.beforePlayback==receiveHook)RadioService.beforePlayback=null;cancelCommand();clearCue();if(sensors!=null)sensors.unregisterListener(this);if(singleVolume!=null){h.removeCallbacks(singleVolume);singleVolume=null;}firstKeyAt=0;}
-    void register(){if(sensors==null)return;sensors.unregisterListener(this);if(foreground&&gesture.equals("shake")){
+    void register(){shakeDetector.reset();if(sensors==null)return;sensors.unregisterListener(this);if(foreground&&gesture.equals("shake")){
         Sensor s=sensors.getDefaultSensor(Sensor.TYPE_ACCELEROMETER);if(s!=null)sensors.registerListener(this,s,SensorManager.SENSOR_DELAY_GAME);else a.message("흔들기 센서 없음 · 화면 버튼 사용");
     }}
     boolean key(KeyEvent e){
@@ -90,11 +97,8 @@ final class VoiceControl implements SensorEventListener {
     }
     public void onSensorChanged(SensorEvent e){
         if(!foreground||!gesture.equals("shake")||!RadioService.active||!RadioService.online)return;
-        float[] v=e.values;double g=Math.sqrt(v[0]*v[0]+v[1]*v[1]+v[2]*v[2])/SensorManager.GRAVITY_EARTH;
-        long now=SystemClock.elapsedRealtime();
-        if(g<2.6||now-lastShake<170)return;
-        lastShake=now;if(now-firstShake>950){firstShake=now;shakeHits=0;}
-        if(++shakeHits>=2){shakeHits=0;firstShake=now+1700;lastShake=now+1700;activate();}
+        float[] v=e.values;double g=SensorManager.GRAVITY_EARTH;
+        if(shakeDetector.sample(v[0]/g,v[1]/g,v[2]/g,e.timestamp/1_000_000L))activate();
     }
     public void onAccuracyChanged(Sensor s,int accuracy){}
     void vibrate(){try{Vibrator v=(Vibrator)a.getSystemService(Context.VIBRATOR_SERVICE);if(v!=null&&v.hasVibrator())v.vibrate(VibrationEffect.createOneShot(170,VibrationEffect.DEFAULT_AMPLITUDE));}catch(Exception ignored){}}
